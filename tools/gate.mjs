@@ -58,7 +58,7 @@ function parseSrt(text) {
 
 function main() {
   process.chdir(REPO_ROOT);
-  const outArg = process.argv.find((a) => !a.startsWith("--"));
+  const outArg = process.argv.slice(2).find((a) => !a.startsWith("--"));
   if (!outArg) {
     console.error("Usage: node tools/gate.mjs <outDir>");
     process.exit(2);

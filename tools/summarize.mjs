@@ -12,7 +12,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { REPO_ROOT } from "../core/render/server.mjs";
 
-const outArg = process.argv.find((a) => !a.startsWith("--"));
+const outArg = process.argv.slice(2).find((a) => !a.startsWith("--"));
 if (!outArg) {
   console.error("Usage: node tools/summarize.mjs <outDir>");
   process.exit(2);

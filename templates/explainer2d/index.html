@@ -49,8 +49,8 @@ const GRID = { x0: 216, x1: 864, y0: 480, y1: 1150 };
 const TILE = 84;                       // half-size of an actor tile
 const LABEL_TOP = TILE + 2;            // actor label sits just below the tile
 const ACTOR_LABEL = { size: 24, minSize: 17, maxTextW: 250, padX: 12, padY: 6 };
-const FLOW_LABEL = { size: 24, minSize: 17, maxTextW: 240, padX: 12, padY: 6 };
-const FLOW_MIN = { x0: 90, x1: 990, y0: 372, y1: 1352 };
+const FLOW_LABEL = { size: 24, minSize: 17, maxTextW: 240, padX: 12, padY: 6, dot: true };
+const FLOW_MIN = { x0: 90, x1: 990, y0: 372, y1: 1338 };
 const FLOW_TRAVEL = 0.16;              // fraction of the scene a packet takes to travel
 const RAIL_Y = 1400;
 const CAP = {
@@ -119,7 +119,9 @@ function chipDims(label, spec) {
     size -= 1;
     tw = measure(label, size);
   }
-  return { size, textW: tw, w: tw + spec.padX * 2, h: size + spec.padY * 2 };
+  // drawChip reserves size*0.95 px for the leading dot when dotColor is set
+  const dotSpace = spec.dot ? size * 0.95 : 0;
+  return { size, textW: tw, w: tw + spec.padX * 2 + dotSpace, h: size + spec.padY * 2 };
 }
 function fitChip(label, x, y, spec, opts = {}) {
   const d = chipDims(label, spec);
@@ -279,10 +281,10 @@ function groupCues(words, sceneEnd) {
   const chunks = [];
   const addSentence = (sent) => {
     let rest = sent.slice();
-    while (rest.length > 14) {
-      const maxCut = Math.min(12, rest.length - 5);
+    while (rest.length > 12) {
+      const maxCut = Math.min(11, rest.length - 5);
       let cut = maxCut, comma = -1;
-      for (let k = maxCut; k >= 5; k--) {
+      for (let k = maxCut; k >= 2; k--) {
         if (/[,;:\-]$/.test(rest[k - 1].text)) { comma = k; break; }
       }
       if (comma > 0) cut = comma;
@@ -459,8 +461,9 @@ function boxHits(a, b, pad = 8) {
 function layoutFlows(scene, actors, byId) {
   const boxes = [];
   for (const a of actors) { boxes.push(a.tileBox); boxes.push(a.labelBox); }
-  // ring inset so the highlight halo never touches a label either
-  const haloBoxes = actors.map((a) => ({ x0: a.cx - TILE - 16, x1: a.cx + TILE + 16, y0: a.cy - TILE - 16, y1: a.cy + TILE + 16 }));
+  // ring inset so a highlighted actor's halo never touches a flow label either
+  const hl = new Set(scene.highlight || []);
+  const haloBoxes = actors.filter((a) => hl.has(a.id)).map((a) => ({ x0: a.cx - TILE - 16, x1: a.cx + TILE + 16, y0: a.cy - TILE - 16, y1: a.cy + TILE + 16 }));
   const flows = [];
   for (const [k, f] of (scene.flows || []).entries()) {
     const A = byId.get(f.from), B = byId.get(f.to);
@@ -472,8 +475,8 @@ function layoutFlows(scene, actors, byId) {
       const chX = B.cx - A.cx, chY = B.cy - A.cy;
       const chLen = Math.max(1, Math.hypot(chX, chY));
       const nx = -chY / chLen, ny = chX / chLen; // perpendicular to the chord
-      const offs = [0, -1, 1, -2, 2, -3, 3];      // in units of 54 px
-      const dts = [0, 0.12, -0.12, 0.22, -0.22];
+      const offs = [0, -1, 1, -2, 2, -3, 3, -4, 4, -5, 5];   // in units of 54 px
+      const dts = [0, 0.12, -0.12, 0.22, -0.22, 0.32, -0.32];
       let chosen = null;
       outer:
       for (const dt of dts) {
@@ -484,7 +487,7 @@ function layoutFlows(scene, actors, byId) {
           const box = { x0: px - dims.w / 2, x1: px + dims.w / 2, y0: py - dims.h / 2, y1: py + dims.h / 2 };
           if (box.x0 < FLOW_MIN.x0 || box.x1 > FLOW_MIN.x1 || box.y0 < FLOW_MIN.y0 || box.y1 > FLOW_MIN.y1) continue;
           if (boxes.some((b) => boxHits(box, b, 8))) continue;
-          if (haloBoxes.some((b) => boxHits(box, b, 2))) continue;
+          if (haloBoxes.some((b) => boxHits(box, b, 0))) continue;
           chosen = { px, py, box, off: Math.abs(off) };
           break outer;
         }

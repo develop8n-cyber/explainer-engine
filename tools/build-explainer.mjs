@@ -60,12 +60,15 @@ function tailText(s, n = 1800) {
 function alignWords(narration, boundaryWords) {
   const tokens = narration.trim().split(/\s+/).filter(Boolean);
   const out = [];
-  if (tokens.length === boundaryWords.length) {
+  const strip = (s) => String(s).toLowerCase().replace(/[^a-z0-9]/g, "");
+  const sameWords = tokens.length === boundaryWords.length &&
+    tokens.every((tok, i) => strip(tok) === strip(boundaryWords[i].text));
+  if (sameWords) {
     tokens.forEach((tok, i) => out.push({ text: tok, start: boundaryWords[i].start, end: boundaryWords[i].end }));
     return out;
   }
   // Fallback: attach punctuation from narration by searching each boundary word in order.
-  log(`  note: boundary word count (${boundaryWords.length}) != narration token count (${tokens.length}); aligning by text match`);
+  log(`  note: edge-tts boundary words (${boundaryWords.length}) do not line up 1:1 with narration tokens (${tokens.length}); aligning by text match`);
   const norm = (s) => String(s).toLowerCase().replace(/[^a-z0-9]/g, "");
   let cursor = 0;
   for (const bw of boundaryWords) {
@@ -73,10 +76,14 @@ function alignWords(narration, boundaryWords) {
     let display = bw.text;
     if (needle) {
       const rest = narration.slice(cursor);
-      const m = new RegExp(needle.split("").join("[^A-Za-z0-9]*"), "i").exec(rest);
+      const lead = /^\s+/.exec(rest);
+      const skip = lead ? lead[0].length : 0;
+      const m = new RegExp(needle.split("").join("[^A-Za-z0-9]*"), "i").exec(rest.slice(skip));
       if (m) {
-        const endIdx = cursor + m.index + m[0].length;
-        const show = narration.slice(cursor, endIdx).trim();
+        const startIdx = cursor + skip + m.index;
+        let endIdx = startIdx + m[0].length;
+        while (endIdx < narration.length && /[.,!?;:'")\]]/.test(narration[endIdx])) endIdx++;
+        const show = narration.slice(startIdx, endIdx);
         if (show) display = show;
         cursor = endIdx;
       }
@@ -100,10 +107,10 @@ function groupCues(words, sceneEnd) {
   const chunks = [];
   const addSentence = (sent) => {
     let rest = sent.slice();
-    while (rest.length > 14) {
-      const maxCut = Math.min(12, rest.length - 5);
+    while (rest.length > 12) {
+      const maxCut = Math.min(11, rest.length - 5);
       let cut = maxCut, comma = -1;
-      for (let k = maxCut; k >= 5; k--) {
+      for (let k = maxCut; k >= 2; k--) {
         if (/[,;:\-]$/.test(rest[k - 1].text)) { comma = k; break; }
       }
       if (comma > 0) cut = comma;
@@ -257,7 +264,7 @@ async function main() {
     const t0 = Date.now();
     const { payload, wavRel, jsonRel } = synthesizeScene(py, sc.narration, scene.voice, ttsDir, i);
     const dt = (Date.now() - t0) / 1000;
-    ttsResults.push({ index: i, engine: payload.engine, voice: payload.voice, duration: payload.duration, words: payload.words.length, wavRel, jsonRel });
+    ttsResults.push({ index: i, engine: payload.engine, voice: payload.voice, duration: payload.duration, words: payload.words, wordCount: payload.words.length, wavRel, jsonRel });
     log(`TTS scene ${i}: engine=${payload.engine} voice=${payload.voice} duration=${payload.duration}s words=${payload.words.length} (${dt.toFixed(1)}s)`);
   });
 
@@ -417,7 +424,7 @@ async function main() {
     frames,
     sceneGap: SCENE_GAP,
     tail: TAIL,
-    tts: ttsResults.map(({ index, engine, voice, duration: d, words, wavRel, jsonRel }) => ({ index, engine, voice, duration: d, words, audioFile: wavRel, ttsJson: jsonRel })),
+    tts: ttsResults.map(({ index, engine, voice, duration: d, wordCount, wavRel, jsonRel }) => ({ index, engine, voice, duration: d, words: wordCount, audioFile: wavRel, ttsJson: jsonRel })),
     timeline: scenes.map((s) => ({ index: s.index, title: s.title, start: s.start, end: s.end, audioDuration: s.audioDuration, cues: s.cues.length })),
     render: { wallSeconds: Number(renderWall.toFixed(2)), frames, secondsPerFrame: Number(secPerFrame.toFixed(4)), meta: res.meta },
     mix: mixRes,
