@@ -1,0 +1,131 @@
+name: poc
+
+# Phase 1 proof of concept: render three 9:16 / 30 fps films on GitHub-hosted CPU runners and
+# measure them. No topic-to-video pipeline here.
+#
+#   A: system-arch-iso, stock flags
+#   B: 3d-globe-network, stock flags
+#   C: 3d-globe-network, EXTRA_CHROME_ARGS="--enable-unsafe-swiftshader --use-angle=swiftshader"
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  poc:
+    name: poc-${{ matrix.id }} (${{ matrix.style }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - id: A
+            style: system-arch-iso
+            extra_chrome_args: ""
+          - id: B
+            style: 3d-globe-network
+            extra_chrome_args: ""
+          - id: C
+            style: 3d-globe-network
+            extra_chrome_args: "--enable-unsafe-swiftshader --use-angle=swiftshader"
+    env:
+      PYTHON: python3
+      POC_JOB: ${{ matrix.id }}
+      STYLE: ${{ matrix.style }}
+      EXTRA_CHROME_ARGS: ${{ matrix.extra_chrome_args }}
+      RENDER_TIMEOUT_SEC: "2400"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install system packages (ffmpeg, fonts-inter)
+        run: |
+          sudo apt-get update -qq
+          if ! sudo apt-get install -y -qq ffmpeg fonts-inter; then
+            echo "fonts-inter package unavailable, trying fonts-inter-variable"
+            sudo apt-get install -y -qq ffmpeg fonts-inter-variable
+          fi
+          ffmpeg -version | head -n 1
+          fc-list | grep -i "inter" | head -n 3 || true
+
+      - name: Install Node and Python dependencies
+        run: |
+          npm ci --no-audit --no-fund
+          python3 -m pip install --disable-pip-version-check edge-tts numpy scipy pillow
+          python3 -c "import edge_tts, numpy, scipy, PIL; print('python deps ok')"
+
+      - name: Set CHROME_PATH and record environment
+        run: |
+          CHROME="$(command -v google-chrome || command -v google-chrome-stable || command -v chromium || command -v chromium-browser || true)"
+          if [ -z "$CHROME" ] && [ -x /opt/google/chrome/chrome ]; then CHROME=/opt/google/chrome/chrome; fi
+          if [ -z "$CHROME" ]; then echo "::error::No google-chrome or chromium found on the runner"; exit 1; fi
+          echo "CHROME_PATH=$CHROME" >> "$GITHUB_ENV"
+          mkdir -p out/logs
+          {
+            echo "job=$POC_JOB"
+            echo "style=$STYLE"
+            echo "extra_chrome_args=$EXTRA_CHROME_ARGS"
+            echo "chrome_path=$CHROME"
+            echo "chrome_version=$("$CHROME" --version 2>&1)"
+            echo "node=$(node --version)"
+            echo "python=$(python3 --version 2>&1)"
+            echo "ffmpeg=$(ffmpeg -version | head -n 1)"
+            echo "edge_tts=$(python3 -c "import importlib.metadata as m; print(m.version('edge-tts'))" 2>&1)"
+            echo "numpy=$(python3 -c "import numpy; print(numpy.__version__)" 2>&1)"
+            echo "pillow=$(python3 -c "import PIL; print(PIL.__version__)" 2>&1)"
+            echo "runner_image=$ImageOS $ImageVersion"
+          } > out/env.txt
+          cat out/env.txt
+
+      - name: Step 1 - edge-tts narration for the style's built-in script (timed)
+        id: tts
+        continue-on-error: true
+        run: node poc/step-tts.mjs "$STYLE"
+
+      - name: "Step 2 - stock build-film render (${{ matrix.style }}, 9:16, 30 fps, timed)"
+        id: render
+        if: steps.tts.outcome == 'success'
+        continue-on-error: true
+        run: node poc/step-render.mjs "$STYLE"
+
+      - name: "Step 3 - quality gate (ffprobe, volume, blackdetect, 8 frames, readcheck)"
+        id: qc
+        if: steps.tts.outcome == 'success' && steps.render.outcome == 'success'
+        continue-on-error: true
+        run: node poc/qc.mjs "$STYLE" out/film.mp4
+
+      - name: Step 4 - upload artifact (MP4, captions.json, QC report, frames, logs; always)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: poc-${{ matrix.id }}-${{ github.run_number }}-${{ github.run_attempt }}
+          path: out/
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Step 5 - write summary table row (always)
+        if: always()
+        run: node poc/summarize.mjs
+
+      - name: Verdict
+        if: always()
+        run: |
+          if [ "${{ steps.tts.outcome }}" != "success" ] || [ "${{ steps.render.outcome }}" != "success" ] || [ "${{ steps.qc.outcome }}" != "success" ]; then
+            echo "::error::POC job ${{ matrix.id }} (${{ matrix.style }}) FAILED: tts=${{ steps.tts.outcome }} render=${{ steps.render.outcome }} qc=${{ steps.qc.outcome }}"
+            echo "----- failure details -----"
+            node poc/summarize.mjs --failures || true
+            exit 1
+          fi
+          echo "POC job ${{ matrix.id }} (${{ matrix.style }}): all steps green"
