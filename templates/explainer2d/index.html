@@ -53,9 +53,12 @@ const FLOW_LABEL = { size: 24, minSize: 17, maxTextW: 240, padX: 12, padY: 6, do
 const FLOW_MIN = { x0: 90, x1: 990, y0: 372, y1: 1338 };
 const FLOW_TRAVEL = 0.16;              // fraction of the scene a packet takes to travel
 const RAIL_Y = 1400;
+// Caption plate. Text is centred in the area to the right of the mint accent
+// bar (text zone x 136..968) so even a full-width single line never touches the bar.
 const CAP = {
   x0: 90, x1: 990, y0: 1484, y1: 1672,
-  cx: 540, size: 46, maxW: 840, lineGap: 72,
+  barX: 110, textX0: 136, textX1: 968,
+  cx: 552, size: 46, maxW: 832, lineGap: 72,
   singleY: 1578, lineY: [1541, 1613],
 };
 
@@ -424,12 +427,14 @@ function makeRoute(A, B) {
   const dx = B.cx - A.cx, dy = B.cy - A.cy;
   const len = Math.max(1, Math.hypot(dx, dy));
   const ux = dx / len, uy = dy / len;
-  // Actor labels sit under the tiles, so a vertical route must clear the label
-  // of the actor it leaves (going down) or reaches (coming from below).
+  // Actor labels sit under the tiles, so a mostly vertical route must clear the
+  // label of the actor it leaves (going down) or reaches (coming from below).
+  // Divide by |uy| so the clearance is measured vertically, not along the chord.
   const LABEL_CLEAR = LABEL_TOP + 44 + 8;
   let trimA = TILE + 4, trimB = TILE + 4;
   if (Math.abs(dy) > Math.abs(dx)) {
-    if (dy > 0) trimA = LABEL_CLEAR; else trimB = LABEL_CLEAR;
+    const vert = LABEL_CLEAR / Math.max(0.2, Math.abs(uy));
+    if (dy > 0) trimA = vert; else trimB = vert;
   }
   if (trimA + trimB > len * 0.86) {
     const f = (len * 0.86) / (trimA + trimB);
@@ -738,7 +743,7 @@ function drawCaption(cue) {
   const lines = cue.lines.slice(0, 2);
   const barTop = lines.length === 1 ? 1544 : 1516;
   const barH = lines.length === 1 ? 68 : 136;
-  rect(CAP.x0 + 22, (barTop + barTop + barH) / 2, 7, barH, 3.5, COL.mint);
+  rect(CAP.barX, barTop + barH / 2, 7, barH, 3.5, COL.mint);
   // caption lines: every line through st.drawText, role "caption"
   lines.forEach((line, j) => {
     const y = lines.length === 1 ? CAP.singleY : CAP.lineY[j];
