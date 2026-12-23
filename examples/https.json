@@ -1,0 +1,98 @@
+{
+  "title": "How HTTPS keeps your data private",
+  "voice": "en-US-AriaNeural",
+  "scenes": [
+    {
+      "narration": "Without protection, your password and private data travel across the network like a postcard.",
+      "title": "A postcard anyone can read",
+      "actors": [
+        { "id": "browser", "type": "client", "x": 0.5, "y": 0.14, "label": "Your browser" },
+        { "id": "router", "type": "router", "x": 0.5, "y": 0.55, "label": "Network router" },
+        { "id": "server", "type": "server", "x": 0.5, "y": 0.96, "label": "Web server" }
+      ],
+      "flows": [
+        { "from": "browser", "to": "router", "at": 0.06, "label": "Plain data" },
+        { "from": "router", "to": "server", "at": 0.45, "label": "On the wire" }
+      ],
+      "highlight": ["router"],
+      "camera": { "focus": "router" }
+    },
+    {
+      "narration": "HTTPS starts with a handshake: the server sends its certificate, and the browser checks it.",
+      "title": "The certificate check",
+      "actors": [
+        { "id": "browser", "type": "client", "x": 0.14, "y": 0.24, "label": "Your browser" },
+        { "id": "server", "type": "server", "x": 0.86, "y": 0.24, "label": "Web server" },
+        { "id": "cert", "type": "record", "x": 0.5, "y": 0.8, "label": "Certificate" }
+      ],
+      "flows": [
+        { "from": "browser", "to": "server", "at": 0.05 },
+        { "from": "server", "to": "cert", "at": 0.3, "label": "Sends cert" },
+        { "from": "cert", "to": "browser", "at": 0.58, "label": "Check cert" }
+      ],
+      "highlight": ["cert"],
+      "camera": { "focus": "cert" }
+    },
+    {
+      "narration": "Both sides then agree on a fresh session key that nobody else can know.",
+      "title": "One shared secret key",
+      "actors": [
+        { "id": "browser", "type": "client", "x": 0.14, "y": 0.26, "label": "Your browser" },
+        { "id": "server", "type": "server", "x": 0.86, "y": 0.26, "label": "Web server" },
+        { "id": "key", "type": "record", "x": 0.5, "y": 0.8, "label": "Session key" }
+      ],
+      "flows": [
+        { "from": "browser", "to": "server", "at": 0.08, "label": "Agree" },
+        { "from": "server", "to": "key", "at": 0.42, "label": "Shared key" }
+      ],
+      "highlight": ["key"],
+      "camera": { "focus": "key" }
+    },
+    {
+      "narration": "Now every request and reply is scrambled, so anyone watching only sees random noise.",
+      "title": "Encrypted on the wire",
+      "actors": [
+        { "id": "browser", "type": "client", "x": 0.08, "y": 0.26, "label": "Your browser" },
+        { "id": "router", "type": "router", "x": 0.5, "y": 0.26, "label": "Network router" },
+        { "id": "server", "type": "server", "x": 0.92, "y": 0.26, "label": "Web server" }
+      ],
+      "flows": [
+        { "from": "browser", "to": "router", "at": 0.08 },
+        { "from": "router", "to": "server", "at": 0.42 }
+      ],
+      "highlight": ["router"],
+      "camera": { "focus": "router" }
+    },
+    {
+      "narration": "Only your browser and the web server hold the key, so the data stays private.",
+      "title": "Only the server can read",
+      "actors": [
+        { "id": "browser", "type": "client", "x": 0.14, "y": 0.26, "label": "Your browser" },
+        { "id": "server", "type": "server", "x": 0.86, "y": 0.26, "label": "Web server" },
+        { "id": "data", "type": "record", "x": 0.5, "y": 0.8, "label": "Private data" }
+      ],
+      "flows": [
+        { "from": "browser", "to": "data", "at": 0.1, "label": "Encrypted" },
+        { "from": "server", "to": "data", "at": 0.35, "label": "Decrypt" },
+        { "from": "browser", "to": "server", "at": 0.58 }
+      ],
+      "highlight": ["data"],
+      "camera": { "focus": "data" }
+    },
+    {
+      "narration": "Check the address bar. A padlock and HTTPS mean the connection is private.",
+      "title": "Look for the padlock",
+      "actors": [
+        { "id": "browser", "type": "client", "x": 0.14, "y": 0.26, "label": "Your browser" },
+        { "id": "server", "type": "server", "x": 0.86, "y": 0.26, "label": "Web server" },
+        { "id": "page", "type": "record", "x": 0.5, "y": 0.8, "label": "HTTPS page" }
+      ],
+      "flows": [
+        { "from": "browser", "to": "server", "at": 0.1 },
+        { "from": "server", "to": "page", "at": 0.45, "label": "Secure page" }
+      ],
+      "highlight": ["browser"],
+      "camera": { "focus": "browser" }
+    }
+  ]
+}

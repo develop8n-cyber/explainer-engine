@@ -1,0 +1,30 @@
+{
+  "title": "Broken: ids, references and spacing",
+  "voice": "en-US-AriaNeural",
+  "scenes": [
+    {
+      "narration": "Two actors share one name and sit almost on top of each other.",
+      "title": "Duplicate and crowded",
+      "actors": [
+        { "id": "node", "type": "server", "x": 0.50, "y": 0.50, "label": "First node" },
+        { "id": "node", "type": "cache", "x": 0.55, "y": 0.55, "label": "Second node" }
+      ],
+      "flows": [
+        { "from": "node", "to": "ghost", "at": 0.2, "label": "To nowhere" }
+      ],
+      "highlight": ["phantom"],
+      "camera": { "focus": "nobody" }
+    },
+    {
+      "narration": "A flow that loops back to the same actor is also rejected.",
+      "title": "Self loop",
+      "actors": [{ "id": "only", "type": "router", "x": 0.5, "y": 0.5, "label": "Only actor" }],
+      "flows": [{ "from": "only", "to": "only", "at": 0.5 }]
+    },
+    {
+      "narration": "Everything in this third scene is valid and stays valid.",
+      "title": "Valid scene",
+      "actors": [{ "id": "db", "type": "database", "x": 0.5, "y": 0.5, "label": "Database" }]
+    }
+  ]
+}

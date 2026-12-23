@@ -1,0 +1,27 @@
+{
+  "title": "Broken: unknown keys and markup",
+  "voice": "en-US-ChristopherNeural",
+  "fps": 30,
+  "scenes": [
+    {
+      "narration": "This scene is fine in its words but not in its fields.",
+      "title": "Unknown key here",
+      "actors": [
+        { "id": "box", "type": "server", "x": 0.2, "y": 0.2, "label": "<b>Box</b>", "color": "red" }
+      ],
+      "flows": [],
+      "highlight": [],
+      "camera": { "focus": null }
+    },
+    {
+      "narration": "A second scene with nothing special to report at all.",
+      "title": "Second scene",
+      "actors": [{ "id": "a", "type": "client", "x": 0.5, "y": 0.5, "label": "Client" }]
+    },
+    {
+      "narration": "A third scene so that only the unknown keys are wrong.",
+      "title": "Third scene",
+      "actors": [{ "id": "b", "type": "database", "x": 0.5, "y": 0.5, "label": "Database" }]
+    }
+  ]
+}

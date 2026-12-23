@@ -1,0 +1,836 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Explainer 2D</title>
+<style>
+  html, body { margin: 0; background: #06080D; }
+</style>
+</head>
+<body>
+<script type="module">
+/*
+ * templates/explainer2d/index.html
+ * JSON-driven, voice-first 2D explainer on ExplainerStage (9:16, 1080x1920).
+ *
+ * Inputs:
+ *   ?scene=<path or url>     scene JSON (see docs/schema.md)
+ *   ?timings=<path or url>   timings.json produced by tools/build-explainer.mjs
+ * or window.__SCENE__ / window.__TIMINGS__ (object or url).
+ *
+ * Rules this page follows:
+ *  - no story, durations or beat counts are hard-coded here;
+ *  - ALL text is drawn through st.drawText / st.drawChip (never raw fillText),
+ *    so the upstream readcheck and the dense QA wrapper see every string;
+ *  - everything time-based inside a scene is a fraction of that scene's
+ *    measured audio duration (flows, highlights, camera);
+ *  - captions come from timings.json cues (built from edge-tts word boundaries)
+ *    and are drawn as up to two centred lines inside the 9:16 safe area.
+ *
+ * Look: adapted from styles/system-arch-iso (palette, tiles, helper style);
+ * this page uses plain canvas 2D only, so no three.js is needed.
+ */
+import { ExplainerStage } from "/core/runtime/stage.js";
+import { TAU, clamp, lerp, smoothstep } from "/core/runtime/motion.js";
+
+// ---------------------------------------------------------------- palette
+const COL = {
+  ink: "#101820", mint: "#71E1BE", green: "#008660", gold: "#EED48B",
+  blue: "#0873C7", red: "#C93129", paper: "#FFFFFF",
+};
+const sans = 'Arial, "Helvetica Neue", sans-serif';
+
+// ---------------------------------------------------------------- layout (9:16)
+const W = 1080, H = 1920;
+const HEADER_H = 352;
+const PANEL = { x0: 84, y0: 372, x1: 996, y1: 1340 };
+// actor grid [0..1] x [0..1] -> centre of actor tile inside the panel
+const GRID = { x0: 216, x1: 864, y0: 480, y1: 1150 };
+const TILE = 84;                       // half-size of an actor tile
+const LABEL_TOP = TILE + 2;            // actor label sits just below the tile
+const ACTOR_LABEL = { size: 24, minSize: 17, maxTextW: 250, padX: 12, padY: 6 };
+const FLOW_LABEL = { size: 24, minSize: 17, maxTextW: 240, padX: 12, padY: 6 };
+const FLOW_MIN = { x0: 90, x1: 990, y0: 372, y1: 1352 };
+const FLOW_TRAVEL = 0.16;              // fraction of the scene a packet takes to travel
+const RAIL_Y = 1400;
+const CAP = {
+  x0: 90, x1: 990, y0: 1484, y1: 1672,
+  cx: 540, size: 46, maxW: 840, lineGap: 72,
+  singleY: 1578, lineY: [1541, 1613],
+};
+
+// ---------------------------------------------------------------- stage + params
+const params = new URLSearchParams(window.location.search);
+const st = new ExplainerStage({
+  id: "explainer2d",
+  title: "Explainer 2D",
+  duration: 1,
+  fps: 30,
+  bg: COL.paper,
+  aspect: "9:16",
+});
+const c = st.ctx;
+const safe = st.safe; // { x:72, y:140, w:936, h:1560, left:72, right:1008, top:140, bottom:1700 }
+
+// ---------------------------------------------------------------- 2D helpers (system-arch-iso style)
+function at(x, y, s, fn) {
+  c.save();
+  c.translate(x, y);
+  if (s !== 1) c.scale(s, s);
+  fn();
+  c.restore();
+}
+function paint(fill, stroke, width) {
+  if (fill) { c.fillStyle = fill; c.fill(); }
+  if (stroke) { c.strokeStyle = stroke; c.lineWidth = width; c.stroke(); }
+}
+function rect(x, y, w, h, r, fill, stroke, width = 2) {
+  c.beginPath();
+  c.roundRect(x - w / 2, y - h / 2, w, h, Math.max(0, Math.min(r, w / 2, h / 2)));
+  paint(fill, stroke, width);
+}
+function oval(x, y, rx, ry, fill, stroke, width = 2) {
+  c.beginPath();
+  c.ellipse(x, y, rx, ry, 0, 0, TAU);
+  paint(fill, stroke, width);
+}
+function path(points, fill, stroke, width = 2) {
+  c.beginPath();
+  points.forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y)));
+  if (fill) c.closePath();
+  paint(fill, stroke, width);
+}
+function gradient(x0, y0, x1, y1, ...colors) {
+  const g = c.createLinearGradient(x0, y0, x1, y1);
+  colors.forEach((col, i) => g.addColorStop(colors.length === 1 ? 0 : i / (colors.length - 1), col));
+  return g;
+}
+function measure(text, size, weight = 700, family = sans) {
+  c.save();
+  c.font = `${weight} ${size}px ${family}`;
+  const w = c.measureText(text).width;
+  c.restore();
+  return w;
+}
+function chipDims(label, spec) {
+  let size = spec.size;
+  let tw = measure(label, size);
+  while (size > spec.minSize && tw > spec.maxTextW) {
+    size -= 1;
+    tw = measure(label, size);
+  }
+  return { size, textW: tw, w: tw + spec.padX * 2, h: size + spec.padY * 2 };
+}
+function fitChip(label, x, y, spec, opts = {}) {
+  const d = chipDims(label, spec);
+  st.drawChip(label, x, y, {
+    size: d.size, weight: 700, padX: spec.padX, padY: spec.padY,
+    family: sans, radius: 999, ...opts,
+  });
+  return d;
+}
+
+// ---------------------------------------------------------------- actor icons (plain 2D, palette from system-arch-iso)
+function shadowEllipse(rx, ry, y = 62) {
+  oval(0, y, rx, ry, "rgba(16,32,48,0.15)");
+}
+
+function iconClient() {
+  shadowEllipse(54, 11, 64);
+  rect(0, 50, 40, 10, 4, gradient(0, 45, 0, 55, "#12283D", "#87A6BC"), COL.ink, 2.4);
+  rect(0, 59, 72, 8, 4, gradient(0, 55, 0, 63, "#648198", COL.ink), COL.ink, 2.4);
+  rect(4, 2, 118, 84, 11, "#51637A", COL.ink, 3);
+  rect(0, -2, 118, 84, 11, COL.ink, COL.ink, 3);
+  rect(0, -4, 106, 68, 5, gradient(-42, -38, 40, 30, "#B6EDFF", "#65BBFC"));
+  path([[-48, 22], [-48, -9], [-16, 29]], "#FFFFFF38");
+  c.save();
+  c.beginPath(); c.arc(0, -8, 17, 0, TAU); c.clip();
+  oval(0, -8, 17, 17, "#155FA8");
+  oval(0, -14, 5.6, 5.6, COL.paper);
+  c.beginPath(); c.arc(0, 6, 9.6, Math.PI, TAU); c.closePath(); paint(COL.paper);
+  c.restore();
+}
+
+function iconServer(t, lit) {
+  shadowEllipse(56, 12, 62);
+  for (let i = 0; i < 3; i++) {
+    const y = -28 + i * 26;
+    rect(7, y - 2, 108, 22, 7, gradient(54, y - 13, 66, y + 9, "#2385D8", "#105DA6"), "#152D46", 2.2);
+    rect(0, y - 16, 110, 9, 4.5, gradient(-55, y - 20, 55, y - 12, "#E4FAFF", "#70CEFF"), "#152D46", 2.2);
+    rect(0, y, 110, 22, 7, gradient(0, y - 11, 0, y + 11, "#FFFFFF", "#C8DEEF", "#A9C5DC"), "#152D46", 2.4);
+    for (let j = 0; j < 5; j++) rect(-36 + j * 9, y + 3, 4.6, 8.5, 2, "#061E39");
+    const blink = Math.sin(t * 5 + i * 2.1) > 0.1;
+    oval(34, y - 1, 3.6, 3.6, lit || blink ? "#36E4AA" : "#7FA1BA", "#142E48", 1);
+    oval(44, y - 1, 3.6, 3.6, i === 2 ? "#FFD458" : "#92D4FF", "#142E48", 1);
+  }
+}
+
+function cyl(yTop, rx, ry, wallH, topFill, wallFill, line) {
+  oval(0, yTop + wallH, rx, ry, wallFill, line, 2.2);
+  rect(0, yTop + wallH / 2, rx * 2, wallH, 0, wallFill);
+  path([[-rx, yTop], [-rx, yTop + wallH]], null, line, 2.2);
+  path([[rx, yTop], [rx, yTop + wallH]], null, line, 2.2);
+  oval(0, yTop, rx, ry, topFill, line, 2.4);
+}
+
+function iconDatabase(t) {
+  shadowEllipse(56, 12, 64);
+  const wall = gradient(-58, 0, 58, 0, "#103967", "#4D94CC", "#92D7FF", "#377DB6", "#184B7E", "#112F54");
+  for (const k of [0, 1, 2]) {
+    const yTop = 10 - k * 22;
+    cyl(yTop, 56, 16, 24, gradient(-50, yTop - 12, 50, yTop + 12, "#F6FDFF", "#92DBFF", "#3B83BE"), wall, "#112F4D");
+  }
+  oval(0, -34, 42, 10, null, "rgba(249,254,255,0.85)", 2.2);
+  oval(42, 30, 4.5, 4.5, Math.sin(t * 4) > -0.4 ? "#FFDB64" : "#8FA6B8", "#142E48", 1);
+}
+
+function iconCache() {
+  shadowEllipse(56, 12, 64);
+  const wall = gradient(-58, 0, 58, 0, "#C01A16", "#F5231D", "#FF7462", "#F84432", "#AE1317", "#79121D");
+  for (const k of [0, 1]) {
+    const yTop = 12 - k * 26;
+    cyl(yTop, 56, 17, 22, gradient(-50, yTop - 12, 50, yTop + 12, "#FFB3A6", "#F84432", "#AE1317"), wall, "#79121D");
+  }
+  oval(0, 12, 44, 9, null, "rgba(255,255,255,0.28)", 2);
+  at(0, -15, 1, () => path([[6, -18], [-17, 2], [-2, 2], [-8, 17], [17, -3], [2, -3]], COL.paper, "#79121D", 1.6));
+}
+
+function iconRouter() {
+  shadowEllipse(58, 12, 58);
+  oval(0, 14, 56, 20, gradient(-56, 0, 56, 30, "#105DA6", "#2385D8", "#105DA6"), "#152D46", 2.4);
+  rect(0, 5, 112, 18, 0, gradient(-56, 0, 56, 0, "#105DA6", "#2385D8", "#105DA6"));
+  path([[-56, -4], [-56, 14]], null, "#152D46", 2.4);
+  path([[56, -4], [56, 14]], null, "#152D46", 2.4);
+  oval(0, -4, 56, 20, gradient(-50, -22, 46, 16, "#F9FCFF", "#C8DEEF", "#7593AF"), "#152D46", 2.4);
+  at(0, -4, 1, () => {
+    for (let k = 0; k < 4; k++) {
+      c.save();
+      c.rotate((k * Math.PI) / 2);
+      path([[8, -4.5], [28, -4.5], [28, -11], [44, 0], [28, 11], [28, 4.5], [8, 4.5]], "#0A7F60");
+      c.restore();
+    }
+    oval(0, 0, 8.5, 8.5, "#0A7F60");
+  });
+}
+
+function iconLoadBalancer() {
+  shadowEllipse(56, 12, 60);
+  rect(5, 3, 120, 78, 15, "#EED48B", "#A98228", 2.4);
+  rect(0, 0, 120, 78, 15, gradient(0, -39, 0, 39, "#FFFFFF", "#FDF3D8"), "#C79A35", 4);
+  oval(-42, 0, 6, 6, COL.blue, "#0D3257", 1.5);
+  for (const dy of [-21, 0, 21]) {
+    c.beginPath();
+    c.moveTo(-34, 0);
+    c.bezierCurveTo(-12, 0, -8, dy, 22, dy);
+    c.strokeStyle = COL.ink;
+    c.lineWidth = 3.6;
+    c.stroke();
+    path([[34, dy], [21, dy - 7], [21, dy + 7]], dy === 0 ? COL.green : "#0A7F60");
+    oval(38, dy, 4.2, 4.2, COL.green);
+  }
+}
+
+function iconRecord() {
+  shadowEllipse(48, 11, 62);
+  at(4, 2, 1, () => rect(0, 0, 82, 102, 9, "#C8DEEF", "#152D46", 2.4));
+  rect(0, 0, 82, 102, 9, gradient(0, -51, 0, 51, "#FFFFFF", "#F4FAFF"), "#144575", 2.8);
+  path([[23, -51], [41, -51], [41, -33]], "#DDF3FF", "#144575", 2.2);
+  rect(-6, -24, 38, 6.5, 3.2, COL.ink);
+  rect(-6, -10, 38, 5, 2.5, "#7196AD");
+  rect(-6, 2, 38, 5, 2.5, "#7196AD");
+  rect(-11, 14, 28, 5, 2.5, "#7196AD");
+  oval(-10, 33, 9.5, 9.5, COL.green, COL.paper, 2);
+  path([[-14.5, 33], [-11, 36.5], [-5.5, 30]], null, COL.paper, 2.6);
+}
+
+const TILE_STYLE = {
+  client:        { fill: "#E0F8EF", stroke: "#41BA96" },
+  server:        { fill: "#E6F5FF", stroke: "#77B8E6" },
+  load_balancer: { fill: "#FFFBEF", stroke: "#E3C26B" },
+  router:        { fill: "#EEF5FB", stroke: "#7FA6C4" },
+  cache:         { fill: "#FFF0EE", stroke: "#E58A7F" },
+  database:      { fill: "#F0F7FD", stroke: "#7FA9CF" },
+  record:        { fill: "#FFF9EC", stroke: "#D9B45C" },
+};
+
+function drawActorIcon(type, t, lit) {
+  switch (type) {
+    case "client": return iconClient();
+    case "server": return iconServer(t, lit);
+    case "load_balancer": return iconLoadBalancer();
+    case "router": return iconRouter();
+    case "cache": return iconCache();
+    case "database": return iconDatabase(t);
+    case "record": return iconRecord();
+    default: return iconRecord();
+  }
+}
+
+// ---------------------------------------------------------------- caption grouping (preview fallback; the build writes real cues from edge-tts word boundaries)
+function groupCues(words, sceneEnd) {
+  const sentences = [];
+  let cur = [];
+  for (const w of words) {
+    cur.push(w);
+    if (/[.!?]["')]?$/.test(w.text)) { sentences.push(cur); cur = []; }
+  }
+  if (cur.length) sentences.push(cur);
+
+  const chunks = [];
+  const addSentence = (sent) => {
+    let rest = sent.slice();
+    while (rest.length > 14) {
+      const maxCut = Math.min(12, rest.length - 5);
+      let cut = maxCut, comma = -1;
+      for (let k = maxCut; k >= 5; k--) {
+        if (/[,;:\-]$/.test(rest[k - 1].text)) { comma = k; break; }
+      }
+      if (comma > 0) cut = comma;
+      chunks.push(rest.slice(0, cut));
+      rest = rest.slice(cut);
+    }
+    if (!rest.length) return;
+    if (rest.length >= 8) {
+      let comma = -1, bestScore = 1e9;
+      for (let k = 4; k <= Math.min(7, rest.length - 4); k++) {
+        if (/[,;:\-]$/.test(rest[k - 1].text)) {
+          const score = Math.abs(k - rest.length / 2);
+          if (score < bestScore) { bestScore = score; comma = k; }
+        }
+      }
+      if (comma > 0) { chunks.push(rest.slice(0, comma)); chunks.push(rest.slice(comma)); return; }
+    }
+    chunks.push(rest);
+  };
+  for (const s of sentences) addSentence(s);
+
+  const cues = chunks.map((chunk) => {
+    const n = chunk.length;
+    let lines;
+    if (n <= 7) {
+      lines = [chunk.map((w) => w.text).join(" ")];
+    } else {
+      let best = n - 7, bestScore = 1e9;
+      for (let k = Math.max(1, n - 7); k <= Math.min(7, n - 1); k++) {
+        let score = Math.abs(k - n / 2);
+        if (/[,;:\-]$/.test(chunk[k - 1].text)) score -= 0.9;
+        if (score < bestScore - 1e-9) { bestScore = score; best = k; }
+      }
+      lines = [chunk.slice(0, best).map((w) => w.text).join(" "), chunk.slice(best).map((w) => w.text).join(" ")];
+    }
+    return { lines, start: chunk[0].start, end: 0, words: chunk };
+  });
+  return cues.map((q, i) => ({
+    index: i,
+    lines: q.lines,
+    start: Number(q.start.toFixed(3)),
+    end: Number((i + 1 < cues.length ? cues[i + 1].start : Math.min(sceneEnd, q.words[q.words.length - 1].end + 0.35)).toFixed(3)),
+  }));
+}
+
+function fallbackTimings(scene) {
+  const gap = 0.35, base = 4.0;
+  let cursor = 0;
+  const scenes = [], cues = [];
+  scene.scenes.forEach((s, i) => {
+    const tokens = s.narration.trim().split(/\s+/);
+    const span = base - 0.5;
+    const step = span / tokens.length;
+    const words = tokens.map((w, k) => ({
+      text: w,
+      start: Number((cursor + 0.25 + k * step).toFixed(3)),
+      end: Number((cursor + 0.25 + (k + 0.9) * step).toFixed(3)),
+    }));
+    const scStart = cursor, scEnd = cursor + base;
+    const scCues = groupCues(words, scEnd).map((q) => ({ scene: i, ...q }));
+    scenes.push({
+      index: i, title: s.title, narration: s.narration,
+      audioDuration: base, start: Number(scStart.toFixed(3)), end: Number(scEnd.toFixed(3)),
+      words, cues: scCues,
+    });
+    cues.push(...scCues);
+    cursor = scEnd + gap;
+  });
+  return {
+    fallback: true,
+    title: scene.title, voice: scene.voice, fps: 30, width: W, height: H,
+    sceneGap: gap, tail: 0.8,
+    duration: Number((cursor - gap + 0.8).toFixed(3)),
+    scenes, cues,
+  };
+}
+
+// ---------------------------------------------------------------- input loading
+function resolveUrl(p) {
+  if (/^(https?:)?\/\//.test(p) || p.startsWith("/")) return p;
+  return "/" + p.replace(/^\.?\//, "");
+}
+
+async function loadJson(paramValue, globalValue, label) {
+  const src = globalValue !== undefined ? globalValue : paramValue;
+  if (src === undefined || src === null || src === "") return null;
+  if (typeof src === "string") {
+    const url = resolveUrl(src);
+    const res = await fetch(url, { cache: "no-store" });
+    if (!res.ok) throw new Error(`Could not load ${label} from ${url} (HTTP ${res.status})`);
+    return await res.json();
+  }
+  return src;
+}
+
+// ---------------------------------------------------------------- layout per scene
+function layoutActors(scene) {
+  const actors = scene.actors.map((a, i) => {
+    const cx = GRID.x0 + a.x * (GRID.x1 - GRID.x0);
+    const cy = GRID.y0 + a.y * (GRID.y1 - GRID.y0);
+    const dims = chipDims(a.label, ACTOR_LABEL);
+    return { ...a, index: i, cx, cy, chip: dims };
+  });
+  const byId = new Map(actors.map((a) => [a.id, a]));
+  // Shrink actor labels that would collide with a neighbour's label (same band).
+  for (let pass = 0; pass < 24; pass++) {
+    let moved = false;
+    for (let i = 0; i < actors.length; i++) {
+      for (let j = i + 1; j < actors.length; j++) {
+        const A = actors[i], B = actors[j];
+        if (Math.abs(A.cy - B.cy) > 44) continue;
+        const overlap = A.cx - B.cx;
+        const need = (A.chip.w + B.chip.w) / 2 + 8;
+        if (Math.abs(overlap) < need) {
+          for (const X of [A, B]) {
+            if (X.chip.size > ACTOR_LABEL.minSize) {
+              X.chip = chipDims(X.label, { ...ACTOR_LABEL, size: X.chip.size - 1 });
+              moved = true;
+            }
+          }
+        }
+      }
+    }
+    if (!moved) break;
+  }
+  for (const a of actors) {
+    a.labelBox = {
+      x0: a.cx - a.chip.w / 2, x1: a.cx + a.chip.w / 2,
+      y0: a.cy + LABEL_TOP, y1: a.cy + LABEL_TOP + a.chip.h,
+    };
+    a.tileBox = { x0: a.cx - TILE - 4, x1: a.cx + TILE + 4, y0: a.cy - TILE - 4, y1: a.cy + TILE + 4 };
+  }
+  return { actors, byId };
+}
+
+function makeRoute(A, B) {
+  const dx = B.cx - A.cx, dy = B.cy - A.cy;
+  const len = Math.max(1, Math.hypot(dx, dy));
+  const ux = dx / len, uy = dy / len;
+  // Actor labels sit under the tiles, so a vertical route must clear the label
+  // of the actor it leaves (going down) or reaches (coming from below).
+  const LABEL_CLEAR = LABEL_TOP + 44 + 8;
+  let trimA = TILE + 4, trimB = TILE + 4;
+  if (Math.abs(dy) > Math.abs(dx)) {
+    if (dy > 0) trimA = LABEL_CLEAR; else trimB = LABEL_CLEAR;
+  }
+  if (trimA + trimB > len * 0.86) {
+    const f = (len * 0.86) / (trimA + trimB);
+    trimA *= f; trimB *= f;
+  }
+  const P0 = { x: A.cx + ux * trimA, y: A.cy + uy * trimA };
+  const P1 = { x: B.cx - ux * trimB, y: B.cy - uy * trimB };
+  if (Math.abs(P1.x - P0.x) >= Math.abs(P1.y - P0.y)) {
+    const mx = (P0.x + P1.x) / 2;
+    return { P0, C1: { x: mx, y: P0.y }, C2: { x: mx, y: P1.y }, P1, mid: { x: (P0.x + P1.x) / 2, y: (P0.y + P1.y) / 2 }, ux, uy };
+  }
+  const my = (P0.y + P1.y) / 2;
+  return { P0, C1: { x: P0.x, y: my }, C2: { x: P1.x, y: my }, P1, mid: { x: (P0.x + P1.x) / 2, y: (P0.y + P1.y) / 2 }, ux, uy };
+}
+
+function cubicAt(r, t) {
+  const u = 1 - t;
+  const a = u * u * u, b = 3 * u * u * t, d = 3 * u * t * t, e = t * t * t;
+  return {
+    x: a * r.P0.x + b * r.C1.x + d * r.C2.x + e * r.P1.x,
+    y: a * r.P0.y + b * r.C1.y + d * r.C2.y + e * r.P1.y,
+  };
+}
+
+function boxHits(a, b, pad = 8) {
+  return a.x0 < b.x1 + pad && a.x1 > b.x0 - pad && a.y0 < b.y1 + pad && a.y1 > b.y0 - pad;
+}
+
+function layoutFlows(scene, actors, byId) {
+  const boxes = [];
+  for (const a of actors) { boxes.push(a.tileBox); boxes.push(a.labelBox); }
+  // ring inset so the highlight halo never touches a label either
+  const haloBoxes = actors.map((a) => ({ x0: a.cx - TILE - 16, x1: a.cx + TILE + 16, y0: a.cy - TILE - 16, y1: a.cy + TILE + 16 }));
+  const flows = [];
+  for (const [k, f] of (scene.flows || []).entries()) {
+    const A = byId.get(f.from), B = byId.get(f.to);
+    if (!A || !B) continue;
+    const route = makeRoute(A, B);
+    let label = null;
+    if (f.label) {
+      const dims = chipDims(f.label, FLOW_LABEL);
+      const chX = B.cx - A.cx, chY = B.cy - A.cy;
+      const chLen = Math.max(1, Math.hypot(chX, chY));
+      const nx = -chY / chLen, ny = chX / chLen; // perpendicular to the chord
+      const offs = [0, -1, 1, -2, 2, -3, 3];      // in units of 54 px
+      const dts = [0, 0.12, -0.12, 0.22, -0.22];
+      let chosen = null;
+      outer:
+      for (const dt of dts) {
+        for (const step of offs) {
+          const off = step * 54;
+          const px = route.mid.x + chX * dt + nx * off;
+          const py = route.mid.y + chY * dt + ny * off;
+          const box = { x0: px - dims.w / 2, x1: px + dims.w / 2, y0: py - dims.h / 2, y1: py + dims.h / 2 };
+          if (box.x0 < FLOW_MIN.x0 || box.x1 > FLOW_MIN.x1 || box.y0 < FLOW_MIN.y0 || box.y1 > FLOW_MIN.y1) continue;
+          if (boxes.some((b) => boxHits(box, b, 8))) continue;
+          if (haloBoxes.some((b) => boxHits(box, b, 2))) continue;
+          chosen = { px, py, box, off: Math.abs(off) };
+          break outer;
+        }
+      }
+      if (!chosen) {
+        // Last resort: plain midpoint (dense QA will flag it if it really collides).
+        const px = route.mid.x, py = route.mid.y;
+        chosen = { px, py, box: { x0: px - dims.w / 2, x1: px + dims.w / 2, y0: py - dims.h / 2, y1: py + dims.h / 2 }, off: 0 };
+      }
+      boxes.push(chosen.box);
+      const dist = Math.hypot(chosen.px - route.mid.x, chosen.py - route.mid.y);
+      label = { text: f.label, ...dims, px: chosen.px, py: chosen.py, leader: dist > 46 };
+    }
+    flows.push({ from: A, to: B, at: f.at, label, route, key: k });
+  }
+  return flows;
+}
+
+function layoutScene(scene) {
+  const { actors, byId } = layoutActors(scene);
+  const flows = layoutFlows(scene, actors, byId);
+  const highlight = new Set(scene.highlight || []);
+  const focusId = scene.camera && scene.camera.focus ? scene.camera.focus : null;
+  return { actors, byId, flows, highlight, focus: focusId ? byId.get(focusId) || null : null };
+}
+
+// ---------------------------------------------------------------- drawing: flows
+function drawFlow(flow, a, dur, t, alpha) {
+  const r = flow.route;
+  const start = flow.at * dur;
+  const p = (a - start) / (FLOW_TRAVEL * dur);
+  let color, width, dash = null, dim = false;
+  if (p < 0) { color = "#A7B9C5"; width = 3.4; dim = true; }
+  else if (p < 1) { color = COL.blue; width = 6; }
+  else { color = COL.green; width = 5; }
+
+  c.save();
+  c.globalAlpha *= alpha * (dim ? 0.85 : 1);
+  c.lineCap = "round";
+  if (dash) c.setLineDash(dash);
+  c.beginPath();
+  c.moveTo(r.P0.x, r.P0.y);
+  c.bezierCurveTo(r.C1.x, r.C1.y, r.C2.x, r.C2.y, r.P1.x, r.P1.y);
+  c.strokeStyle = color;
+  c.lineWidth = width;
+  c.stroke();
+  c.restore();
+
+  // arrowhead at the destination tile edge, pointing along the final tangent
+  const tx = r.P1.x - r.C2.x, ty = r.P1.y - r.C2.y;
+  const tl = Math.max(1, Math.hypot(tx, ty));
+  const ax = tx / tl, ay = ty / tl;
+  const nx = -ay, ny = ax;
+  c.save();
+  c.globalAlpha *= alpha * (dim ? 0.85 : 1);
+  path([
+    [r.P1.x + ax * 4, r.P1.y + ay * 4],
+    [r.P1.x - ax * 18 + nx * 10, r.P1.y - ay * 18 + ny * 10],
+    [r.P1.x - ax * 12, r.P1.y - ay * 12],
+    [r.P1.x - ax * 18 - nx * 10, r.P1.y - ay * 18 - ny * 10],
+  ], color);
+  c.restore();
+
+  if (p >= 0 && p < 1) {
+    const head = cubicAt(r, p);
+    const tailP = Math.max(0, p - 0.16);
+    c.save();
+    c.globalAlpha *= alpha;
+    c.lineCap = "round";
+    c.beginPath();
+    for (let i = 0; i <= 8; i++) {
+      const q = cubicAt(r, lerp(tailP, p, i / 8));
+      if (i === 0) c.moveTo(q.x, q.y); else c.lineTo(q.x, q.y);
+    }
+    c.strokeStyle = "#4DB2F2";
+    c.lineWidth = 11;
+    c.stroke();
+    const fade = Math.min(1, p * 10, (1 - p) * 10);
+    oval(head.x, head.y, 15 * fade + 1, 15 * fade + 1, COL.paper);
+    oval(head.x, head.y, 12 * fade + 1, 12 * fade + 1, color, COL.paper, 3.2);
+    oval(head.x, head.y, 4.2, 4.2, COL.paper);
+    c.restore();
+  }
+
+  // arrival pulse at the destination tile for a short moment after the packet lands
+  const arriveAt = start + FLOW_TRAVEL * dur;
+  if (a >= arriveAt && a < arriveAt + 0.42) {
+    const k = (a - arriveAt) / 0.42;
+    c.save();
+    c.globalAlpha *= alpha * (1 - k) * 0.8;
+    c.beginPath();
+    c.arc(flow.to.cx, flow.to.cy, TILE + 6 + 22 * k, 0, TAU);
+    c.strokeStyle = COL.green;
+    c.lineWidth = 5;
+    c.stroke();
+    c.restore();
+  }
+}
+
+function drawFlowLabel(flow, a, dur, alpha) {
+  const L = flow.label;
+  if (!L) return;
+  const start = flow.at * dur;
+  const vis = clamp((a - (start - 0.25)) / 0.3, 0, 1) * alpha;
+  if (vis <= 0.02) return;
+  const p = (a - start) / (FLOW_TRAVEL * dur);
+  const tone = p < 0 ? "#7F95A3" : p < 1 ? COL.blue : COL.green;
+  if (L.leader) {
+    c.save();
+    c.globalAlpha *= vis;
+    c.strokeStyle = "rgba(16,24,32,0.30)";
+    c.lineWidth = 2;
+    c.beginPath();
+    c.moveTo(L.px, L.py);
+    c.lineTo(flow.route.mid.x, flow.route.mid.y);
+    c.stroke();
+    oval(flow.route.mid.x, flow.route.mid.y, 3.5, 3.5, "#7F95A3");
+    c.restore();
+  }
+  st.drawChip(L.text, L.px - L.w / 2, L.py - L.h / 2, {
+    size: L.size, weight: 700, padX: FLOW_LABEL.padX, padY: FLOW_LABEL.padY,
+    family: sans, radius: 999, alpha: vis,
+    bg: "rgba(255,255,255,0.95)", border: "rgba(16,24,32,0.22)", color: COL.ink,
+    dotColor: tone,
+  });
+}
+
+// ---------------------------------------------------------------- drawing: actors
+function drawActor(actor, t, a, isHighlighted, alpha) {
+  const stl = TILE_STYLE[actor.type] || TILE_STYLE.record;
+  c.save();
+  c.globalAlpha *= alpha;
+
+  if (isHighlighted) {
+    const pulse = 0.5 + 0.5 * Math.sin(t * 4.2);
+    rect(actor.cx, actor.cy, TILE * 2 + 24 + 4 * pulse, TILE * 2 + 24 + 4 * pulse, 46, "rgba(113,225,190,0.26)");
+    rect(actor.cx, actor.cy, TILE * 2 + 14, TILE * 2 + 14, 42, null, COL.green, 6);
+  }
+
+  // tile shadow, tile, icon
+  rect(actor.cx + 5, actor.cy + 8, TILE * 2, TILE * 2, 34, "rgba(16,24,32,0.10)");
+  rect(actor.cx, actor.cy, TILE * 2, TILE * 2, 34,
+    gradient(0, actor.cy - TILE, 0, actor.cy + TILE, "#FFFFFF", stl.fill),
+    isHighlighted ? COL.green : stl.stroke, isHighlighted ? 5 : 3.5);
+  // soft inner top highlight
+  rect(actor.cx, actor.cy - TILE + 12, TILE * 2 - 30, 10, 5, "rgba(255,255,255,0.75)");
+
+  const bob = isHighlighted ? Math.sin(t * 4.2 + actor.index) * 3.5 : 0;
+  at(actor.cx, actor.cy + bob, 1, () => drawActorIcon(actor.type, t, isHighlighted));
+  c.restore();
+
+  // actor label chip under the tile (all text via st.drawChip -> st.drawText)
+  fitChip(actor.label, actor.cx - actor.chip.w / 2, actor.cy + LABEL_TOP, ACTOR_LABEL, {
+    alpha,
+    bg: isHighlighted ? "#E1FBF2" : "rgba(255,255,255,0.96)",
+    border: isHighlighted ? COL.green : "rgba(16,24,32,0.22)",
+    color: COL.ink,
+  });
+}
+
+// ---------------------------------------------------------------- drawing: chrome (header, panel, rail, captions)
+function wrapTitle(text, size, maxW) {
+  const words = text.split(/\s+/).filter(Boolean);
+  if (measure(text, size) <= maxW) return [text];
+  let best = 1, bestScore = 1e9;
+  for (let k = 1; k < words.length; k++) {
+    const w1 = measure(words.slice(0, k).join(" "), size);
+    const w2 = measure(words.slice(k).join(" "), size);
+    const score = Math.max(w1, w2) + 0.15 * Math.abs(w1 - w2);
+    if (score < bestScore) { bestScore = score; best = k; }
+  }
+  return [words.slice(0, best).join(" "), words.slice(best).join(" ")];
+}
+
+function drawHeader(sc, idx, total, a, filmTitle) {
+  // black band + mint rule
+  c.fillStyle = "#050505";
+  c.fillRect(0, 0, W, HEADER_H);
+  c.fillStyle = gradient(0, 0, W, 0, "#050505", "#0B1418", "#050505");
+  c.fillRect(0, 0, W, HEADER_H);
+  c.fillStyle = COL.mint;
+  c.fillRect(0, HEADER_H - 5, W, 5);
+
+  // kicker: film title + scene counter, inside the safe area
+  st.drawText(filmTitle, safe.left, 150, {
+    size: 23, weight: 700, family: sans, color: COL.mint,
+    baseline: "top", maxWidth: safe.w - 150, letterSpacing: 0.6, role: "kicker",
+  });
+  st.drawText(`${String(idx + 1).padStart(2, "0")} / ${String(total).padStart(2, "0")}`, safe.right, 150, {
+    size: 23, weight: 700, family: sans, color: "rgba(255,255,255,0.72)",
+    align: "right", baseline: "top", letterSpacing: 0.6, role: "kicker",
+  });
+
+  // mint accent bar
+  const enter = 1 - Math.pow(1 - clamp(a / 0.45, 0, 1), 3);
+  const barH = 128 * (0.55 + 0.45 * enter);
+  rect(safe.left + 8, 252, 14, barH, 4, COL.mint);
+
+  // scene title, up to two lines, slight slide-in from the left
+  const lines = wrapTitle(sc.title, 66, 856);
+  const slide = lerp(-16, 0, enter);
+  const ys = lines.length === 1 ? [256] : [226, 298];
+  lines.forEach((line, j) => {
+    st.drawText(line, safe.left + 48 + slide, ys[j], {
+      size: 66, weight: 700, family: sans, color: COL.paper,
+      baseline: "middle", maxWidth: 860, letterSpacing: -1.2, role: "headline",
+    });
+  });
+}
+
+function drawPanel() {
+  rect((PANEL.x0 + PANEL.x1) / 2, (PANEL.y0 + PANEL.y1) / 2, PANEL.x1 - PANEL.x0, PANEL.y1 - PANEL.y0, 42, "#F5FAF8", "#DDEDE6", 2.5);
+  // faint dot grid inside the panel (decorative, no text)
+  c.save();
+  c.fillStyle = "rgba(16,24,32,0.06)";
+  for (let y = PANEL.y0 + 36; y <= PANEL.y1 - 36; y += 56) {
+    for (let x = PANEL.x0 + 36; x <= PANEL.x1 - 36; x += 56) {
+      c.beginPath();
+      c.arc(x, y, 2.2, 0, TAU);
+      c.fill();
+    }
+  }
+  c.restore();
+}
+
+function drawRail(timings, t) {
+  const x0 = safe.left, totalW = safe.w, gap = 6;
+  const dur = Math.max(0.1, timings.duration);
+  timings.scenes.forEach((sc, i) => {
+    const sx = x0 + (sc.start / dur) * totalW;
+    const sw = Math.max(8, ((sc.end - sc.start) / dur) * totalW - gap);
+    rect(sx + sw / 2, RAIL_Y, sw, 8, 4, "#DCE9E3");
+    if (t >= sc.end) {
+      rect(sx + sw / 2, RAIL_Y, sw, 8, 4, COL.green);
+    } else if (t >= sc.start) {
+      const f = clamp((t - sc.start) / (sc.end - sc.start), 0, 1);
+      rect(sx + sw / 2, RAIL_Y, sw, 8, 4, "#CFE9DF");
+      if (f > 0.005) rect(sx + (sw * f) / 2, RAIL_Y, Math.max(8, sw * f), 8, 4, COL.mint);
+    }
+  });
+}
+
+function drawCaption(cue) {
+  if (!cue) return;
+  // dark rounded caption plate inside the safe area
+  rect((CAP.x0 + CAP.x1) / 2, (CAP.y0 + CAP.y1) / 2, CAP.x1 - CAP.x0, CAP.y1 - CAP.y0, 30, "#101820", "rgba(113,225,190,0.45)", 2.5);
+  // mint accent bar on the left of the plate
+  const lines = cue.lines.slice(0, 2);
+  const barTop = lines.length === 1 ? 1544 : 1516;
+  const barH = lines.length === 1 ? 68 : 136;
+  rect(CAP.x0 + 22, (barTop + barTop + barH) / 2, 7, barH, 3.5, COL.mint);
+  // caption lines: every line through st.drawText, role "caption"
+  lines.forEach((line, j) => {
+    const y = lines.length === 1 ? CAP.singleY : CAP.lineY[j];
+    st.drawText(line, CAP.cx, y, {
+      size: CAP.size, weight: 700, family: sans, color: COL.paper,
+      align: "center", baseline: "middle", maxWidth: CAP.maxW, role: "caption",
+    });
+  });
+}
+
+// ---------------------------------------------------------------- main render
+const APP = {
+  scene: null,
+  timings: null,
+  layouts: [],
+};
+
+function startRender() {
+  st.start((t) => {
+  if (!APP.scene) return;
+  const { scene, timings, layouts } = APP;
+  c.lineJoin = "round";
+  c.lineCap = "round";
+  c.fillStyle = COL.paper;
+  c.fillRect(0, 0, W, H);
+
+  const scenes = timings.scenes;
+  let idx = 0;
+  for (let i = 0; i < scenes.length; i++) if (t >= scenes[i].start) idx = i;
+  const sc = scenes[idx];
+  const lay = layouts[idx];
+  const dur = Math.max(0.1, sc.end - sc.start);
+  const a = t - sc.start;
+
+  drawPanel();
+
+  // camera eases toward the focused actor; everything stays within the frame
+  const f = lay.focus ? smoothstep(0, 0.9, a) : 0;
+  const zoom = 1 + 0.05 * f;
+  const camX = lay.focus ? -(lay.focus.cx - W / 2) * 0.022 * f : 0;
+  const camY = lay.focus ? -(lay.focus.cy - 860) * 0.018 * f : 0;
+
+  st.useCamera({ zoom, x: camX, y: camY, t, seed: 11 }, () => {
+    const actorAlpha = (i) => clamp((a - i * 0.045) / 0.26, 0, 1);
+    // 1. routes
+    for (const flow of lay.flows) {
+      const first = flow.from.index, second = flow.to.index;
+      drawFlow(flow, a, dur, t, Math.min(actorAlpha(first), actorAlpha(second)));
+    }
+    // 2. actor tiles + icons + labels
+    for (const actor of lay.actors) {
+      drawActor(actor, t, a, lay.highlight.has(actor.id), actorAlpha(actor.index));
+    }
+    // 3. flow label chips on top
+    for (const flow of lay.flows) drawFlowLabel(flow, a, dur, 1);
+  });
+
+  drawHeader(sc, idx, scenes.length, a, timings.title || scene.title);
+  drawRail(timings, t);
+
+  // 4. captions (from word-boundary cues)
+  const cue = (timings.cues || []).find((q) => t >= q.start && t < q.end);
+  drawCaption(cue);
+  });
+}
+
+// ---------------------------------------------------------------- boot
+(async () => {
+  try {
+    const scene = await loadJson(params.get("scene"), window.__SCENE__, "scene");
+    if (!scene || !Array.isArray(scene.scenes) || !scene.scenes.length) {
+      throw new Error("No scene given. Open index.html?scene=examples/dns.json or set window.__SCENE__.");
+    }
+    let timings = await loadJson(params.get("timings"), window.__TIMINGS__, "timings");
+    if (!timings) timings = fallbackTimings(scene);
+    APP.scene = scene;
+    APP.timings = timings;
+    APP.layouts = scene.scenes.map((s) => layoutScene(s));
+    window.__EXPLAINER_TIMINGS__ = timings;
+    window.__EXPLAINER_SCENE__ = scene;
+    window.__EXPLAINER_LAYOUTS__ = APP.layouts;
+
+    st.meta.id = (params.get("scene") || "explainer2d").split("/").pop().replace(/\.json$/i, "").replace(/[^a-z0-9_-]/gi, "-");
+    st.meta.title = scene.title;
+    st.meta.duration = Number(timings.duration);
+    window.DUR = Number(timings.duration);
+    document.title = scene.title;
+
+    // start only after content is ready, so window.READY is never true for an empty canvas
+    startRender();
+  } catch (err) {
+    window.__EXPLAINER_LOAD_ERROR__ = String(err && err.stack ? err.stack : err);
+    console.error("[explainer2d] load failed:", err);
+  }
+})();
+</script>
+</body>
+</html>

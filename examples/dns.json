@@ -1,0 +1,95 @@
+{
+  "title": "How DNS turns a name into an address",
+  "voice": "en-US-ChristopherNeural",
+  "scenes": [
+    {
+      "narration": "You type a website name into your browser. Computers do not understand names like that.",
+      "title": "A name, not a number",
+      "actors": [
+        { "id": "browser", "type": "client", "x": 0.5, "y": 0.22, "label": "Your browser" },
+        { "id": "name", "type": "record", "x": 0.5, "y": 0.8, "label": "Website name" }
+      ],
+      "flows": [
+        { "from": "browser", "to": "name", "at": 0.1, "label": "typed name" }
+      ],
+      "highlight": ["browser"],
+      "camera": { "focus": "browser" }
+    },
+    {
+      "narration": "Your computer first asks a resolver, a helper that looks up answers for you.",
+      "title": "Ask the resolver first",
+      "actors": [
+        { "id": "browser", "type": "client", "x": 0.14, "y": 0.24, "label": "Your computer" },
+        { "id": "resolver", "type": "server", "x": 0.82, "y": 0.24, "label": "Resolver" },
+        { "id": "cache", "type": "cache", "x": 0.82, "y": 0.8, "label": "Cached answers" }
+      ],
+      "flows": [
+        { "from": "browser", "to": "resolver", "at": 0.05, "label": "Question" },
+        { "from": "resolver", "to": "cache", "at": 0.55, "label": "lookup" }
+      ],
+      "highlight": ["resolver"],
+      "camera": { "focus": "resolver" }
+    },
+    {
+      "narration": "If it has no answer stored, the resolver asks the root and the top level servers.",
+      "title": "The resolver asks around",
+      "actors": [
+        { "id": "resolver", "type": "server", "x": 0.5, "y": 0.1, "label": "Resolver" },
+        { "id": "root", "type": "server", "x": 0.14, "y": 0.56, "label": "Root server" },
+        { "id": "tld", "type": "server", "x": 0.86, "y": 0.56, "label": "TLD server" }
+      ],
+      "flows": [
+        { "from": "resolver", "to": "root", "at": 0.08, "label": "Ask root" },
+        { "from": "resolver", "to": "tld", "at": 0.5, "label": "Then TLD" }
+      ],
+      "highlight": ["resolver"],
+      "camera": { "focus": "resolver" }
+    },
+    {
+      "narration": "The top level server points to the authoritative server, which holds the real address.",
+      "title": "Where the answer lives",
+      "actors": [
+        { "id": "resolver", "type": "server", "x": 0.5, "y": 0.12, "label": "Resolver" },
+        { "id": "tld", "type": "server", "x": 0.5, "y": 0.54, "label": "TLD server" },
+        { "id": "auth", "type": "server", "x": 0.5, "y": 0.96, "label": "Authoritative" }
+      ],
+      "flows": [
+        { "from": "resolver", "to": "tld", "at": 0.06, "label": "Referral" },
+        { "from": "tld", "to": "auth", "at": 0.5, "label": "Points to" }
+      ],
+      "highlight": ["auth"],
+      "camera": { "focus": "auth" }
+    },
+    {
+      "narration": "The resolver caches the answer, so the next lookup skips the whole trip.",
+      "title": "Saved for next time",
+      "actors": [
+        { "id": "browser", "type": "client", "x": 0.14, "y": 0.3, "label": "Your computer" },
+        { "id": "resolver", "type": "server", "x": 0.86, "y": 0.3, "label": "Resolver" },
+        { "id": "cache", "type": "cache", "x": 0.86, "y": 0.84, "label": "Resolver cache" }
+      ],
+      "flows": [
+        { "from": "browser", "to": "resolver", "at": 0.04, "label": "Question" },
+        { "from": "resolver", "to": "cache", "at": 0.42, "label": "Saved" }
+      ],
+      "highlight": ["cache"],
+      "camera": { "focus": "cache" }
+    },
+    {
+      "narration": "Next time, the resolver already has the answer, so your browser gets it almost instantly.",
+      "title": "Next time, one short hop",
+      "actors": [
+        { "id": "browser", "type": "client", "x": 0.14, "y": 0.28, "label": "Your browser" },
+        { "id": "resolver", "type": "server", "x": 0.86, "y": 0.28, "label": "Resolver" },
+        { "id": "cache", "type": "cache", "x": 0.86, "y": 0.8, "label": "Resolver cache" }
+      ],
+      "flows": [
+        { "from": "browser", "to": "resolver", "at": 0.08 },
+        { "from": "cache", "to": "resolver", "at": 0.15, "label": "Stored answer" },
+        { "from": "resolver", "to": "browser", "at": 0.56, "label": "Fast reply" }
+      ],
+      "highlight": ["resolver"],
+      "camera": { "focus": null }
+    }
+  ]
+}

@@ -1,0 +1,146 @@
+name: explainer
+
+# Phase 2A: JSON-driven, voice-first 2D explainer (9:16, 1080x1920, 30 fps, English).
+# Pick any scene JSON in the repo. No LLM, no local render: everything runs here.
+#
+#   validate -> TTS (edge-tts per scene) -> timings -> silent render -> mix -> mux
+#   -> dense text QA -> post-render gate -> summary -> artifact -> release asset
+
+on:
+  workflow_dispatch:
+    inputs:
+      scene_file:
+        description: "Scene JSON file to build (e.g. examples/dns.json)"
+        required: true
+        default: "examples/dns.json"
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  explainer:
+    name: explainer (${{ inputs.scene_file }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      PYTHON: python3
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install system packages (ffmpeg, fonts-inter)
+        run: |
+          sudo apt-get update -qq
+          if ! sudo apt-get install -y -qq ffmpeg fonts-inter; then
+            echo "fonts-inter package unavailable, trying fonts-inter-variable"
+            sudo apt-get install -y -qq ffmpeg fonts-inter-variable
+          fi
+          ffmpeg -version | head -n 1
+          fc-list | grep -i "inter" | head -n 3 || true
+
+      - name: Install Node and Python dependencies
+        run: |
+          npm ci --no-audit --no-fund
+          python3 -m pip install --disable-pip-version-check edge-tts numpy scipy pillow
+          python3 -c "import edge_tts, numpy, scipy, PIL; print('python deps ok')"
+
+      - name: Resolve inputs
+        run: |
+          SCENE="${{ inputs.scene_file }}"
+          NAME="$(basename "$SCENE" .json | sed 's/[^a-zA-Z0-9_-]/-/g')"
+          echo "SCENE_FILE=$SCENE" >> "$GITHUB_ENV"
+          echo "NAME=$NAME" >> "$GITHUB_ENV"
+          echo "OUT_DIR=out/$NAME" >> "$GITHUB_ENV"
+          echo "scene=$SCENE name=$NAME out=out/$NAME"
+
+      - name: Set CHROME_PATH and record environment
+        run: |
+          CHROME="$(command -v google-chrome || command -v google-chrome-stable || command -v chromium || command -v chromium-browser || true)"
+          if [ -z "$CHROME" ] && [ -x /opt/google/chrome/chrome ]; then CHROME=/opt/google/chrome/chrome; fi
+          if [ -z "$CHROME" ]; then echo "::error::No google-chrome or chromium found on the runner"; exit 1; fi
+          echo "CHROME_PATH=$CHROME" >> "$GITHUB_ENV"
+          mkdir -p "$OUT_DIR/logs"
+          {
+            echo "scene_file=$SCENE_FILE"
+            echo "name=$NAME"
+            echo "chrome_path=$CHROME"
+            echo "chrome_version=$("$CHROME" --version 2>&1)"
+            echo "extra_chrome_args=${EXTRA_CHROME_ARGS:-<none>}"
+            echo "node=$(node --version)"
+            echo "python=$(python3 --version 2>&1)"
+            echo "ffmpeg=$(ffmpeg -version | head -n 1)"
+            echo "edge_tts=$(python3 -c "import importlib.metadata as m; print(m.version('edge-tts'))" 2>&1)"
+            echo "numpy=$(python3 -c "import numpy; print(numpy.__version__)" 2>&1)"
+            echo "pillow=$(python3 -c "import PIL; print(PIL.__version__)" 2>&1)"
+            echo "runner_image=$ImageOS $ImageVersion"
+            echo "run_url=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          } | tee "$OUT_DIR/env.txt"
+
+      - name: Validate scene JSON
+        id: validate
+        run: node tools/validate-scene.mjs "$SCENE_FILE"
+
+      - name: Build explainer (TTS -> timings -> render -> mix -> final.mp4)
+        id: build
+        run: node tools/build-explainer.mjs "$SCENE_FILE" --out "$OUT_DIR"
+
+      - name: Dense text QA (every 0.4 s via window.__EXPLAINER_READCHECK__)
+        id: dense
+        if: steps.build.outcome == 'success'
+        run: node tools/readcheck-dense.mjs "$OUT_DIR" --step 0.4
+
+      - name: Post-render gate (ffprobe, volume, silence, black, 8 frames, caption sync)
+        id: gate
+        if: steps.build.outcome == 'success' && steps.dense.outcome == 'success'
+        run: node tools/gate.mjs "$OUT_DIR"
+
+      - name: Write summary table
+        if: always()
+        run: node tools/summarize.mjs "$OUT_DIR" || true
+
+      - name: Upload artifact (MP4, SRT, timings.json, QC reports, 8 frames, logs)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: explainer-${{ env.NAME }}-${{ github.run_number }}-${{ github.run_attempt }}
+          path: |
+            out/${{ env.NAME }}/
+            !out/${{ env.NAME }}/*.wav
+            !out/${{ env.NAME }}/video-silent.mp4
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Publish MP4 as GitHub release asset
+        id: release
+        if: steps.build.outcome == 'success' && steps.dense.outcome == 'success' && steps.gate.outcome == 'success'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TITLE="$(node -e "console.log(JSON.parse(require('fs').readFileSync(process.argv[1],'utf8')).title)" "$OUT_DIR/timings.json")"
+          TAG="explainer-${NAME}-r${GITHUB_RUN_NUMBER}-a${GITHUB_RUN_ATTEMPT}"
+          ASSET="/tmp/explainer-${NAME}.mp4"
+          cp "$OUT_DIR/final.mp4" "$ASSET"
+          echo "tag=$TAG title=$TITLE asset=$ASSET"
+          gh release create "$TAG" "$ASSET" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$TITLE" --notes "$TITLE"
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json url,assets
+
+      - name: Verdict
+        if: always()
+        run: |
+          echo "validate=${{ steps.validate.outcome }} build=${{ steps.build.outcome }} dense=${{ steps.dense.outcome }} gate=${{ steps.gate.outcome }} release=${{ steps.release.outcome }}"
+          if [ "${{ steps.validate.outcome }}" != "success" ] || [ "${{ steps.build.outcome }}" != "success" ] || [ "${{ steps.dense.outcome }}" != "success" ] || [ "${{ steps.gate.outcome }}" != "success" ]; then
+            echo "::error::explainer build FAILED for $SCENE_FILE (validate=${{ steps.validate.outcome }} build=${{ steps.build.outcome }} dense=${{ steps.dense.outcome }} gate=${{ steps.gate.outcome }})"
+            exit 1
+          fi
+          echo "explainer build PASSED for $SCENE_FILE"
