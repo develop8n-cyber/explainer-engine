@@ -388,25 +388,35 @@ async function main() {
     log(`mixed master: ${JSON.stringify(mixRes)}`);
   }
 
-  // 7. mux (NO -shortest)
+  // 7. mux + normalise the video to standard limited-range yuv420p (NO -shortest)
+  // Upstream render-video.mjs encodes from a JPEG pipe, so its H.264 stream comes
+  // out as full-range yuvj420p. We re-encode the picture here to plain yuv420p
+  // (tv range) so every player shows the same colours; audio is never truncated.
   const finalAbs = path.join(outDirAbs, "final.mp4");
   const finalRel = toPosix(path.relative(REPO_ROOT, finalAbs));
+  const MUX_VF = "scale=in_range=pc:out_range=tv,format=yuv420p";
   {
+    const tMux = Date.now();
     const r = run("ffmpeg", [
       "-y",
       "-i", toPosix(path.relative(REPO_ROOT, videoSilentAbs)),
       "-i", masterRel,
       "-map", "0:v:0",
       "-map", "1:a:0",
-      "-c:v", "copy",
+      "-vf", MUX_VF,
+      "-c:v", "libx264",
+      "-preset", "fast",
+      "-crf", "18",
+      "-pix_fmt", "yuv420p",
+      "-color_range", "tv",
       "-c:a", "aac",
       "-b:a", "192k",
       "-ar", "48000",
       "-movflags", "+faststart",
       finalRel,
-    ], { timeout: 180000 });
+    ], { timeout: 300000 });
     if (r.status !== 0) throw new Error(`ffmpeg mux failed (exit ${r.status}):\n${tailText(r.stderr)}`);
-    log(`muxed ${finalRel}`);
+    log(`muxed ${finalRel} (yuv420p tv-range re-encode + aac, ${((Date.now() - tMux) / 1000).toFixed(1)}s)`);
   }
 
   // 8. build report
@@ -429,7 +439,7 @@ async function main() {
     render: { wallSeconds: Number(renderWall.toFixed(2)), frames, secondsPerFrame: Number(secPerFrame.toFixed(4)), meta: res.meta },
     mix: mixRes,
     bgm: { style: BGM_STYLE, gain: BGM_GAIN, voiceOffset: 0, duckDb: -9, loudnorm: "I=-14:TP=-1.5:LRA=11" },
-    mux: { shortest: false, copyVideo: true, audioCodec: "aac", audioBitrate: "192k" },
+    mux: { shortest: false, copyVideo: false, videoFilter: MUX_VF, videoCodec: "libx264 crf 18 yuv420p tv", audioCodec: "aac", audioBitrate: "192k" },
     timing: { totalWallSeconds: Number(((Date.now() - tStart) / 1000).toFixed(2)) },
     finishedAt: new Date().toISOString(),
   };

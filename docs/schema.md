@@ -101,7 +101,7 @@ type and say what it is in the `label`.
 | key | rules |
 | --- | --- |
 | `from`, `to` | actor ids that exist in this scene, and they must differ. |
-| `at` | number `0…1`: the fraction of the scene at which the packet leaves `from`. It travels to `to` over the next ~14% of the scene. |
+| `at` | number `0…1`: the fraction of the scene at which the packet leaves `from`. It travels to `to` over the next 16% of the scene. |
 | `label` | optional, 1–16 characters. At most **3 labelled flows per scene**. |
 
 A flow that starts at `at: 0.1` starts at 10% of that scene's audio duration,
@@ -125,6 +125,9 @@ The scene file never states durations. `tools/build-explainer.mjs` does:
    `build-film`);
 6. render the template with the computed duration and mix the voice at offset 0
    with low ducked BGM, loudness normalised to −14 LUFS.
+7. mux picture and mix into `out/<name>/final.mp4` without `-shortest`, and
+   normalise the H.264 picture from the renderer's full-range `yuvj420p` to
+   standard limited-range `yuv420p` (the post-render gate checks it).
 
 So the same JSON can be re-voiced and the picture (flows, captions, highlights)
 follows the new voice automatically.
