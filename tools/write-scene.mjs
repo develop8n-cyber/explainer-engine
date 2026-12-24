@@ -28,8 +28,9 @@ import { ACTOR_TYPES, FLOW_PAYLOADS, VOICES, validateScene } from "./validate-sc
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MAX_ATTEMPTS = 4; // total LLM calls: initial answer + retries after validation errors
-const HTTP_RETRIES = 5; // per call, for 429 / 5xx / network errors
+const HTTP_RETRIES = 4; // per call, for 429 / 5xx / network errors
 const DEFAULT_RETRY_BASE_MS = Number(process.env.LLM_RETRY_BASE_MS || 600);
+const LLM_TIMEOUT_MS = Number(process.env.LLM_TIMEOUT_MS || 75000); // per HTTP request, so a stalled provider cannot hang the job
 
 const ACTOR_MEANINGS = {
   client: "a user's computer or browser",
@@ -89,6 +90,10 @@ function backoffMs(httpTry, retryAfterHeader) {
 async function callModel(messages, cfg) {
   let lastErr = "";
   for (let httpTry = 1; httpTry <= HTTP_RETRIES; httpTry++) {
+    const payload = { model: cfg.model, messages, temperature: 0.4 };
+    // OpenRouter reasoning models (e.g. Nemotron) can spend minutes thinking and return no content;
+    // disable reasoning there. Other OpenAI-compatible endpoints do not get the extra field.
+    if (/(^|\.)openrouter\.ai$/i.test(new URL(cfg.url).hostname)) payload.reasoning = { enabled: false };
     let res;
     try {
       res = await fetch(cfg.url, {
@@ -97,16 +102,32 @@ async function callModel(messages, cfg) {
           "Content-Type": "application/json",
           "Authorization": `Bearer ${cfg.apiKey}`,
         },
-        body: JSON.stringify({ model: cfg.model, messages, temperature: 0.4 }),
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(cfg.timeoutMs),
       });
     } catch (e) {
-      lastErr = `network error: ${redact(e && e.message ? e.message : e)}`;
+      const timedOut = e && (e.name === "TimeoutError" || e.name === "AbortError");
+      lastErr = timedOut
+        ? `request timed out after ${cfg.timeoutMs} ms`
+        : `network error: ${redact(e && e.message ? e.message : e)}`;
       console.error(`  LLM HTTP try ${httpTry}/${HTTP_RETRIES} failed: ${lastErr}`);
       if (httpTry === HTTP_RETRIES) break;
       await sleep(backoffMs(httpTry, null));
       continue;
     }
-    const bodyText = await res.text();
+    let bodyText;
+    try {
+      bodyText = await res.text();
+    } catch (e) {
+      const timedOut = e && (e.name === "TimeoutError" || e.name === "AbortError");
+      lastErr = timedOut
+        ? `request timed out while reading reply after ${cfg.timeoutMs} ms`
+        : `network error while reading reply: ${redact(e && e.message ? e.message : e)}`;
+      console.error(`  LLM HTTP try ${httpTry}/${HTTP_RETRIES} failed: ${lastErr}`);
+      if (httpTry === HTTP_RETRIES) break;
+      await sleep(backoffMs(httpTry, null));
+      continue;
+    }
     if (res.status === 429 || res.status >= 500) {
       lastErr = `HTTP ${res.status}: ${redact(bodyText.slice(0, 300))}`;
       console.error(`  LLM HTTP try ${httpTry}/${HTTP_RETRIES} retryable: ${lastErr}`);
@@ -178,7 +199,7 @@ WRITING RULES
 - Every scene shows something moving: give every scene at least one flow. Use "both": true for a two-way exchange instead of two opposite flows.
 - Flow payload: "plain" is a white moving dot; "encrypted" is a gold moving dot with a small padlock. Use payload "encrypted" only if the topic involves security or privacy, and if it does, use it in at least one scene (on the flows where data is protected or scrambled).
 - Keep it accurate: if you are not sure of a detail, state the well-established version simply.
-- Text limits: film title 1-80 chars; scene title 1-28 chars; actor label 1-20 chars; flow label 1-16 chars; at most 3 labelled flows per scene; at most 8 flows per scene.
+- Text limits (count the characters carefully): film title 1-80 chars; scene title 1-20 chars (2-4 short words, hard cap 28); actor label 1-14 chars (1-3 short words, hard cap 20); flow label 1-10 chars (1-3 short words such as "Send data" or "GPS signal", hard cap 16); at most 3 labelled flows per scene; at most 8 flows per scene. If a phrase is long, choose a shorter phrase rather than testing the cap.
 - ids are lowercase letters, digits and underscores, starting with a letter, max 24 chars, unique within a scene. highlight and camera.focus may only name actors in that scene. A flow's from and to must be different actors.
 - All times are fractions of the scene (0..1), never seconds: "at" is when the flow starts, and it travels for the next 16% of the scene. Use "at" values between 0.05 and 0.85.
 - Every string is plain printable ASCII with no markup characters: no < > { } \`. Narration may only use letters, digits, spaces and . , ; : ! ? ' " - ( ).
@@ -232,7 +253,7 @@ async function main() {
     fail(`missing required environment variable${missing.length === 1 ? "" : "s"}: ${missing.join(", ")}. Add ${missing.length === 1 ? "it" : "them"} as repository secret${missing.length === 1 ? "" : "s"} (LLM_API_KEY, LLM_MODEL, LLM_BASE_URL).`);
   }
   const url = chatUrl(baseUrl);
-  const cfg = { apiKey: API_KEY, model, baseUrl, url };
+  const cfg = { apiKey: API_KEY, model, baseUrl, url, timeoutMs: LLM_TIMEOUT_MS };
 
   let schemaMd, dnsExample, httpsExample;
   try {
@@ -289,7 +310,7 @@ async function main() {
     messages = [
       ...messages,
       { role: "assistant", content: raw },
-      { role: "user", content: `Your scene JSON failed validation with ${errors.length} error${errors.length === 1 ? "" : "s"}:\n${errText}\n\nFix every error and return ONLY the corrected JSON object.` },
+      { role: "user", content: `Your scene JSON failed validation with ${errors.length} error${errors.length === 1 ? "" : "s"}:\n${errText}\n\nFix every error and return ONLY the corrected JSON object. For every error that says a string is too long, replace it with a much shorter text (well under the limit), and keep everything that was already valid unchanged.` },
     ];
   }
 
