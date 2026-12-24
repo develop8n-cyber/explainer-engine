@@ -32,6 +32,7 @@
  */
 import { ExplainerStage } from "/core/runtime/stage.js";
 import { TAU, clamp, lerp, smoothstep } from "/core/runtime/motion.js";
+import { drawActorIcon, TILE_STYLE } from "/templates/explainer2d/icons.js";
 
 // ---------------------------------------------------------------- palette
 const COL = {
@@ -135,141 +136,7 @@ function fitChip(label, x, y, spec, opts = {}) {
   return d;
 }
 
-// ---------------------------------------------------------------- actor icons (plain 2D, palette from system-arch-iso)
-function shadowEllipse(rx, ry, y = 62) {
-  oval(0, y, rx, ry, "rgba(16,32,48,0.15)");
-}
-
-function iconClient() {
-  shadowEllipse(54, 11, 64);
-  rect(0, 50, 40, 10, 4, gradient(0, 45, 0, 55, "#12283D", "#87A6BC"), COL.ink, 2.4);
-  rect(0, 59, 72, 8, 4, gradient(0, 55, 0, 63, "#648198", COL.ink), COL.ink, 2.4);
-  rect(4, 2, 118, 84, 11, "#51637A", COL.ink, 3);
-  rect(0, -2, 118, 84, 11, COL.ink, COL.ink, 3);
-  rect(0, -4, 106, 68, 5, gradient(-42, -38, 40, 30, "#B6EDFF", "#65BBFC"));
-  path([[-48, 22], [-48, -9], [-16, 29]], "#FFFFFF38");
-  c.save();
-  c.beginPath(); c.arc(0, -8, 17, 0, TAU); c.clip();
-  oval(0, -8, 17, 17, "#155FA8");
-  oval(0, -14, 5.6, 5.6, COL.paper);
-  c.beginPath(); c.arc(0, 6, 9.6, Math.PI, TAU); c.closePath(); paint(COL.paper);
-  c.restore();
-}
-
-function iconServer(t, lit) {
-  shadowEllipse(56, 12, 62);
-  for (let i = 0; i < 3; i++) {
-    const y = -28 + i * 26;
-    rect(7, y - 2, 108, 22, 7, gradient(54, y - 13, 66, y + 9, "#2385D8", "#105DA6"), "#152D46", 2.2);
-    rect(0, y - 16, 110, 9, 4.5, gradient(-55, y - 20, 55, y - 12, "#E4FAFF", "#70CEFF"), "#152D46", 2.2);
-    rect(0, y, 110, 22, 7, gradient(0, y - 11, 0, y + 11, "#FFFFFF", "#C8DEEF", "#A9C5DC"), "#152D46", 2.4);
-    for (let j = 0; j < 5; j++) rect(-36 + j * 9, y + 3, 4.6, 8.5, 2, "#061E39");
-    const blink = Math.sin(t * 5 + i * 2.1) > 0.1;
-    oval(34, y - 1, 3.6, 3.6, lit || blink ? "#36E4AA" : "#7FA1BA", "#142E48", 1);
-    oval(44, y - 1, 3.6, 3.6, i === 2 ? "#FFD458" : "#92D4FF", "#142E48", 1);
-  }
-}
-
-function cyl(yTop, rx, ry, wallH, topFill, wallFill, line) {
-  oval(0, yTop + wallH, rx, ry, wallFill, line, 2.2);
-  rect(0, yTop + wallH / 2, rx * 2, wallH, 0, wallFill);
-  path([[-rx, yTop], [-rx, yTop + wallH]], null, line, 2.2);
-  path([[rx, yTop], [rx, yTop + wallH]], null, line, 2.2);
-  oval(0, yTop, rx, ry, topFill, line, 2.4);
-}
-
-function iconDatabase(t) {
-  shadowEllipse(56, 12, 64);
-  const wall = gradient(-58, 0, 58, 0, "#103967", "#4D94CC", "#92D7FF", "#377DB6", "#184B7E", "#112F54");
-  for (const k of [0, 1, 2]) {
-    const yTop = 10 - k * 22;
-    cyl(yTop, 56, 16, 24, gradient(-50, yTop - 12, 50, yTop + 12, "#F6FDFF", "#92DBFF", "#3B83BE"), wall, "#112F4D");
-  }
-  oval(0, -34, 42, 10, null, "rgba(249,254,255,0.85)", 2.2);
-  oval(42, 30, 4.5, 4.5, Math.sin(t * 4) > -0.4 ? "#FFDB64" : "#8FA6B8", "#142E48", 1);
-}
-
-function iconCache() {
-  shadowEllipse(56, 12, 64);
-  const wall = gradient(-58, 0, 58, 0, "#C01A16", "#F5231D", "#FF7462", "#F84432", "#AE1317", "#79121D");
-  for (const k of [0, 1]) {
-    const yTop = 12 - k * 26;
-    cyl(yTop, 56, 17, 22, gradient(-50, yTop - 12, 50, yTop + 12, "#FFB3A6", "#F84432", "#AE1317"), wall, "#79121D");
-  }
-  oval(0, 12, 44, 9, null, "rgba(255,255,255,0.28)", 2);
-  at(0, -15, 1, () => path([[6, -18], [-17, 2], [-2, 2], [-8, 17], [17, -3], [2, -3]], COL.paper, "#79121D", 1.6));
-}
-
-function iconRouter() {
-  shadowEllipse(58, 12, 58);
-  oval(0, 14, 56, 20, gradient(-56, 0, 56, 30, "#105DA6", "#2385D8", "#105DA6"), "#152D46", 2.4);
-  rect(0, 5, 112, 18, 0, gradient(-56, 0, 56, 0, "#105DA6", "#2385D8", "#105DA6"));
-  path([[-56, -4], [-56, 14]], null, "#152D46", 2.4);
-  path([[56, -4], [56, 14]], null, "#152D46", 2.4);
-  oval(0, -4, 56, 20, gradient(-50, -22, 46, 16, "#F9FCFF", "#C8DEEF", "#7593AF"), "#152D46", 2.4);
-  at(0, -4, 1, () => {
-    for (let k = 0; k < 4; k++) {
-      c.save();
-      c.rotate((k * Math.PI) / 2);
-      path([[8, -4.5], [28, -4.5], [28, -11], [44, 0], [28, 11], [28, 4.5], [8, 4.5]], "#0A7F60");
-      c.restore();
-    }
-    oval(0, 0, 8.5, 8.5, "#0A7F60");
-  });
-}
-
-function iconLoadBalancer() {
-  shadowEllipse(56, 12, 60);
-  rect(5, 3, 120, 78, 15, "#EED48B", "#A98228", 2.4);
-  rect(0, 0, 120, 78, 15, gradient(0, -39, 0, 39, "#FFFFFF", "#FDF3D8"), "#C79A35", 4);
-  oval(-42, 0, 6, 6, COL.blue, "#0D3257", 1.5);
-  for (const dy of [-21, 0, 21]) {
-    c.beginPath();
-    c.moveTo(-34, 0);
-    c.bezierCurveTo(-12, 0, -8, dy, 22, dy);
-    c.strokeStyle = COL.ink;
-    c.lineWidth = 3.6;
-    c.stroke();
-    path([[34, dy], [21, dy - 7], [21, dy + 7]], dy === 0 ? COL.green : "#0A7F60");
-    oval(38, dy, 4.2, 4.2, COL.green);
-  }
-}
-
-function iconRecord() {
-  shadowEllipse(48, 11, 62);
-  at(4, 2, 1, () => rect(0, 0, 82, 102, 9, "#C8DEEF", "#152D46", 2.4));
-  rect(0, 0, 82, 102, 9, gradient(0, -51, 0, 51, "#FFFFFF", "#F4FAFF"), "#144575", 2.8);
-  path([[23, -51], [41, -51], [41, -33]], "#DDF3FF", "#144575", 2.2);
-  rect(-6, -24, 38, 6.5, 3.2, COL.ink);
-  rect(-6, -10, 38, 5, 2.5, "#7196AD");
-  rect(-6, 2, 38, 5, 2.5, "#7196AD");
-  rect(-11, 14, 28, 5, 2.5, "#7196AD");
-  oval(-10, 33, 9.5, 9.5, COL.green, COL.paper, 2);
-  path([[-14.5, 33], [-11, 36.5], [-5.5, 30]], null, COL.paper, 2.6);
-}
-
-const TILE_STYLE = {
-  client:        { fill: "#E0F8EF", stroke: "#41BA96" },
-  server:        { fill: "#E6F5FF", stroke: "#77B8E6" },
-  load_balancer: { fill: "#FFFBEF", stroke: "#E3C26B" },
-  router:        { fill: "#EEF5FB", stroke: "#7FA6C4" },
-  cache:         { fill: "#FFF0EE", stroke: "#E58A7F" },
-  database:      { fill: "#F0F7FD", stroke: "#7FA9CF" },
-  record:        { fill: "#FFF9EC", stroke: "#D9B45C" },
-};
-
-function drawActorIcon(type, t, lit) {
-  switch (type) {
-    case "client": return iconClient();
-    case "server": return iconServer(t, lit);
-    case "load_balancer": return iconLoadBalancer();
-    case "router": return iconRouter();
-    case "cache": return iconCache();
-    case "database": return iconDatabase(t);
-    case "record": return iconRecord();
-    default: return iconRecord();
-  }
-}
+// Actor icons + tile styles live in templates/explainer2d/icons.js (shared with icons.html).
 
 // ---------------------------------------------------------------- caption grouping (preview fallback; the build writes real cues from edge-tts word boundaries)
 function groupCues(words, sceneEnd) {
@@ -506,7 +373,11 @@ function layoutFlows(scene, actors, byId) {
       const dist = Math.hypot(chosen.px - route.mid.x, chosen.py - route.mid.y);
       label = { text: f.label, ...dims, px: chosen.px, py: chosen.py, leader: dist > 46 };
     }
-    flows.push({ from: A, to: B, at: f.at, label, route, key: k });
+    flows.push({
+      from: A, to: B, at: f.at, label, route, key: k,
+      both: f.both === true,
+      payload: f.payload === "encrypted" ? "encrypted" : "plain",
+    });
   }
   return flows;
 }
@@ -556,6 +427,23 @@ function drawFlow(flow, a, dur, t, alpha) {
   ], color);
   c.restore();
 
+  // "both": true adds a second arrowhead at the source, so one flow shows two-way traffic
+  if (flow.both) {
+    const sx0 = r.C1.x - r.P0.x, sy0 = r.C1.y - r.P0.y;
+    const sl = Math.max(1, Math.hypot(sx0, sy0));
+    const bx = -sx0 / sl, by = -sy0 / sl;
+    const bnx = -by, bny = bx;
+    c.save();
+    c.globalAlpha *= alpha * (dim ? 0.85 : 1);
+    path([
+      [r.P0.x + bx * 4, r.P0.y + by * 4],
+      [r.P0.x - bx * 18 + bnx * 10, r.P0.y - by * 18 + bny * 10],
+      [r.P0.x - bx * 12, r.P0.y - by * 12],
+      [r.P0.x - bx * 18 - bnx * 10, r.P0.y - by * 18 - bny * 10],
+    ], color);
+    c.restore();
+  }
+
   if (p >= 0 && p < 1) {
     const head = cubicAt(r, p);
     const tailP = Math.max(0, p - 0.16);
@@ -571,9 +459,26 @@ function drawFlow(flow, a, dur, t, alpha) {
     c.lineWidth = 11;
     c.stroke();
     const fade = Math.min(1, p * 10, (1 - p) * 10);
-    oval(head.x, head.y, 15 * fade + 1, 15 * fade + 1, COL.paper);
-    oval(head.x, head.y, 12 * fade + 1, 12 * fade + 1, color, COL.paper, 3.2);
-    oval(head.x, head.y, 4.2, 4.2, COL.paper);
+    if (flow.payload === "encrypted") {
+      // encrypted payload: gold dot carrying a small padlock
+      const rr = 14 * fade + 1;
+      oval(head.x, head.y, rr + 2.5, rr + 2.5, "rgba(255,255,255,0.92)");
+      oval(head.x, head.y, rr, rr, gradient(0, head.y - rr, 0, head.y + rr, "#FFE9A8", "#E5B94F"), "#8A6A1E", 2.2);
+      c.save();
+      c.translate(head.x, head.y);
+      c.scale(fade, fade);
+      c.strokeStyle = "#3A2A05"; c.lineWidth = 2.4; c.lineCap = "round";
+      c.beginPath(); c.arc(0, -2.2, 4.2, Math.PI, 0); c.stroke();
+      rect(0, 2.2, 11.5, 9, 2.6, "#3A2A05");
+      oval(0, 2.0, 1.5, 1.5, "#EED48B");
+      c.restore();
+    } else {
+      // plain payload: white dot with a coloured rim and centre
+      const rr = 13 * fade + 1;
+      oval(head.x, head.y, rr + 2.5, rr + 2.5, "rgba(255,255,255,0.75)");
+      oval(head.x, head.y, rr, rr, COL.paper, color, 3.4);
+      oval(head.x, head.y, 3.6 * fade + 0.4, 3.6 * fade + 0.4, color);
+    }
     c.restore();
   }
 
@@ -641,7 +546,7 @@ function drawActor(actor, t, a, isHighlighted, alpha) {
   rect(actor.cx, actor.cy - TILE + 12, TILE * 2 - 30, 10, 5, "rgba(255,255,255,0.75)");
 
   const bob = isHighlighted ? Math.sin(t * 4.2 + actor.index) * 3.5 : 0;
-  at(actor.cx, actor.cy + bob, 1, () => drawActorIcon(actor.type, t, isHighlighted));
+  at(actor.cx, actor.cy + bob, 1, () => drawActorIcon(c, actor.type, t, isHighlighted));
   c.restore();
 
   // actor label chip under the tile (all text via st.drawChip -> st.drawText)

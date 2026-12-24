@@ -42,7 +42,15 @@
     },
     "actorType": {
       "type": "string",
-      "enum": ["client", "server", "load_balancer", "router", "cache", "database", "record"]
+      "enum": [
+        "client", "server", "load_balancer", "router", "cache", "database", "record",
+        "person", "phone", "cloud", "lock", "key", "shield", "packet", "magnifier"
+      ]
+    },
+    "payload": {
+      "type": "string",
+      "enum": ["plain", "encrypted"],
+      "description": "Payload look for the moving dot: white for 'plain', gold with a small padlock for 'encrypted'. Omit for plain."
     },
     "scene": {
       "type": "object",
@@ -130,7 +138,12 @@
           "maxLength": 16,
           "pattern": "^[^<>{}`]+$",
           "description": "Optional chip label. At most 3 labelled flows per scene."
-        }
+        },
+        "both": {
+          "type": "boolean",
+          "description": "When true, draw arrowheads at both ends (a two-way arrow replacing two flows)."
+        },
+        "payload": { "$ref": "#/$defs/payload" }
       }
     }
   }

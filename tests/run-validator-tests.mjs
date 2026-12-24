@@ -6,8 +6,10 @@
 // Usage: node tests/run-validator-tests.mjs
 
 import { spawnSync } from "node:child_process";
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { ACTOR_TYPES, FLOW_PAYLOADS } from "../tools/validate-scene.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const VALIDATOR = path.join(ROOT, "tools", "validate-scene.mjs");
@@ -46,6 +48,17 @@ const CASES = [
       "must be ASCII English text",
     ],
   },
+  {
+    file: "tests/bad-vocab.json",
+    expect: [
+      '/scenes/0/actors/0/type: unknown actor type "firewall". Allowed types: ' + ACTOR_TYPES.join(", ") + ".",
+      "/scenes/0/actors/2/type: must be a string (got number).",
+      '/scenes/0/flows/0/payload: unknown payload "rot13". Allowed payloads: plain, encrypted. Omit the key for a normal plain flow.',
+      "/scenes/0/flows/1/payload: must be a string (got number).",
+      "/scenes/0/flows/2/both: must be true or false (got string).",
+      '/scenes/0/flows/3/style: unknown key "style"',
+    ],
+  },
 ];
 
 let failed = 0;
@@ -77,6 +90,23 @@ for (const good of ["examples/dns.json", "examples/https.json"]) {
     console.error((r.stdout || "") + (r.stderr || ""));
   } else {
     console.log(`PASS ${good}: valid`);
+  }
+}
+
+// Schema drift check: schema.json enums must list exactly what the validator accepts.
+{
+  const schema = JSON.parse(fs.readFileSync(path.join(ROOT, "templates", "explainer2d", "schema.json"), "utf8"));
+  const schemaActors = schema.$defs.actorType.enum;
+  const schemaPayloads = schema.$defs.payload.enum;
+  const same = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => v === b[i]);
+  if (!same(schemaActors, ACTOR_TYPES)) {
+    failed += 1;
+    console.error(`FAIL schema.json actorType enum (${schemaActors}) != validator ACTOR_TYPES (${ACTOR_TYPES})`);
+  } else if (!same(schemaPayloads, FLOW_PAYLOADS)) {
+    failed += 1;
+    console.error(`FAIL schema.json payload enum (${schemaPayloads}) != validator FLOW_PAYLOADS (${FLOW_PAYLOADS})`);
+  } else {
+    console.log(`PASS schema.json enums match the validator: ${ACTOR_TYPES.length} actor types, payloads [${FLOW_PAYLOADS.join(", ")}]`);
   }
 }
 

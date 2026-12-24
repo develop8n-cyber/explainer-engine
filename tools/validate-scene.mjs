@@ -12,7 +12,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const VOICES = ["en-US-ChristopherNeural", "en-US-AriaNeural"];
-export const ACTOR_TYPES = ["client", "server", "load_balancer", "router", "cache", "database", "record"];
+export const ACTOR_TYPES = [
+  "client", "server", "load_balancer", "router", "cache", "database", "record",
+  "person", "phone", "cloud", "lock", "key", "shield", "packet", "magnifier",
+];
+export const FLOW_PAYLOADS = ["plain", "encrypted"];
 export const LIMITS = {
   scenesMin: 3,
   scenesMax: 10,
@@ -32,7 +36,7 @@ const MARKUP = ["<", ">", "{", "}", "`"];
 const ROOT_KEYS = ["title", "voice", "scenes"];
 const SCENE_KEYS = ["narration", "title", "actors", "flows", "highlight", "camera"];
 const ACTOR_KEYS = ["id", "type", "x", "y", "label"];
-const FLOW_KEYS = ["from", "to", "at", "label"];
+const FLOW_KEYS = ["from", "to", "at", "label", "both", "payload"];
 const CAMERA_KEYS = ["focus"];
 const NARRATION_ALLOWED = /^[A-Za-z0-9 .,;:!?'"()\-]+$/;
 const ID_RE = /^[a-z][a-z0-9_]*$/;
@@ -279,6 +283,16 @@ function validateSceneItem(scene, ptr, add) {
               }
             }
             checkMarkupAndPrintable(lb, `${fp}/label`, add);
+          }
+        }
+        if ("both" in flow) {
+          if (typeof flow.both !== "boolean") add(`${fp}/both`, `must be true or false (got ${typeName(flow.both)}). Use "both": true for a two-way arrow.`);
+        }
+        if ("payload" in flow) {
+          const pl = flow.payload;
+          if (typeof pl !== "string") add(`${fp}/payload`, `must be a string (got ${typeName(pl)}).`);
+          else if (!FLOW_PAYLOADS.includes(pl)) {
+            add(`${fp}/payload`, `unknown payload "${pl}". Allowed payloads: ${FLOW_PAYLOADS.join(", ")}. Omit the key for a normal plain flow.`);
           }
         }
       });

@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Explainer 2D — actor icon sheet</title>
+<style>
+  html, body { margin: 0; background: #06080D; }
+  canvas { display: block; }
+</style>
+</head>
+<body>
+<canvas id="sheet" width="1080" height="1500"></canvas>
+<script type="module">
+/*
+ * templates/explainer2d/icons.html
+ * Icon sheet test page: draws every actor type from icons.js on a tile with its
+ * type name as the label. tools/icon-sheet.mjs screenshots it to a PNG artifact.
+ */
+import { ICON_TYPES, TILE_STYLE, drawActorIcon } from "/templates/explainer2d/icons.js";
+
+const cv = document.getElementById("sheet");
+const ctx = cv.getContext("2d");
+const W = cv.width, H = cv.height;
+const TILE = 84;
+const sans = 'Arial, "Helvetica Neue", sans-serif';
+
+function rr(cx, cy, w, h, r, fill, stroke, lw = 2) {
+  ctx.beginPath();
+  ctx.roundRect(cx - w / 2, cy - h / 2, w, h, Math.min(r, w / 2, h / 2));
+  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+  if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke(); }
+}
+
+function drawTile(type, x, y) {
+  const stl = TILE_STYLE[type] || TILE_STYLE.record;
+  rr(x + 5, y + 8, TILE * 2, TILE * 2, 34, "rgba(16,24,32,0.10)");
+  const g = ctx.createLinearGradient(0, y - TILE, 0, y + TILE);
+  g.addColorStop(0, "#FFFFFF");
+  g.addColorStop(1, stl.fill);
+  rr(x, y, TILE * 2, TILE * 2, 34, g, stl.stroke, 3.5);
+  rr(x, y - TILE + 12, TILE * 2 - 30, 10, 5, "rgba(255,255,255,0.75)");
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+  drawActorIcon(ctx, type, 0.6, false);
+  ctx.restore();
+
+  // label chip under the tile
+  ctx.font = `700 24px ${sans}`;
+  const tw = ctx.measureText(type).width;
+  const cw = tw + 24, ch = 36;
+  const ly = y + TILE + 2 + ch / 2;
+  rr(x, ly, cw, ch, 999, "rgba(255,255,255,0.96)", "rgba(16,24,32,0.22)", 2);
+  ctx.fillStyle = "#101820";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(type, x, ly + 1);
+}
+
+ctx.fillStyle = "#F5FAF8";
+ctx.fillRect(0, 0, W, H);
+
+ctx.textAlign = "center";
+ctx.textBaseline = "middle";
+ctx.fillStyle = "#101820";
+ctx.font = `700 44px ${sans}`;
+ctx.fillText("Actor icon sheet", W / 2, 68);
+ctx.fillStyle = "#51637A";
+ctx.font = `400 22px ${sans}`;
+ctx.fillText(`${ICON_TYPES.length} actor types, drawn by templates/explainer2d/icons.js`, W / 2, 116);
+
+const cols = [200, 540, 880];
+const rowY = [232, 490, 748, 1006, 1264];
+ICON_TYPES.forEach((type, i) => {
+  const x = cols[i % 3];
+  const y = rowY[Math.floor(i / 3)];
+  drawTile(type, x, y);
+});
+
+window.ICON_SHEET_TYPES = ICON_TYPES.slice();
+window.ICON_SHEET_ERRORS = [];
+window.ICON_SHEET_READY = true;
+</script>
+</body>
+</html>

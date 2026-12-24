@@ -1,0 +1,31 @@
+{
+  "title": "Broken: unknown actor types and flow options",
+  "voice": "en-US-ChristopherNeural",
+  "scenes": [
+    {
+      "narration": "This scene uses actor types and flow options that the renderer cannot draw.",
+      "title": "Bad vocabulary",
+      "actors": [
+        { "id": "wall", "type": "firewall", "x": 0.2, "y": 0.2, "label": "Firewall" },
+        { "id": "box", "type": "server", "x": 0.8, "y": 0.2, "label": "Server" },
+        { "id": "odd", "type": 7, "x": 0.5, "y": 0.8, "label": "Not a type" }
+      ],
+      "flows": [
+        { "from": "box", "to": "wall", "at": 0.1, "payload": "rot13" },
+        { "from": "wall", "to": "box", "at": 0.5, "payload": 3 },
+        { "from": "box", "to": "odd", "at": 0.7, "both": "yes" },
+        { "from": "box", "to": "wall", "at": 0.8, "style": "encrypted" }
+      ]
+    },
+    {
+      "narration": "A second scene so that the scene count itself is valid here.",
+      "title": "Second scene",
+      "actors": [{ "id": "a", "type": "key", "x": 0.5, "y": 0.5, "label": "Key" }]
+    },
+    {
+      "narration": "A third scene so that only the new vocabulary rules fail.",
+      "title": "Third scene",
+      "actors": [{ "id": "b", "type": "cloud", "x": 0.5, "y": 0.5, "label": "Cloud" }]
+    }
+  ]
+}

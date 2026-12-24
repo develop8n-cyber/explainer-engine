@@ -1,17 +1,31 @@
 name: explainer
 
-# Phase 2A: JSON-driven, voice-first 2D explainer (9:16, 1080x1920, 30 fps, English).
-# Pick any scene JSON in the repo. No LLM, no local render: everything runs here.
+# Phase 2B: JSON-driven, voice-first 2D explainer (9:16, 1080x1920, 30 fps, English).
+# Manual route: pick any scene JSON in the repo (scene_file).
+# AI writer route: set "topic" (and optionally "beats"); tools/write-scene.mjs drafts
+#   a scene JSON with an OpenAI-compatible model, then the same pipeline runs.
+# No local render: everything runs here.
 #
-#   validate -> TTS (edge-tts per scene) -> timings -> silent render -> mix -> mux
-#   -> dense text QA -> post-render gate -> summary -> artifact -> release asset
+#   (icon sheet PNG) + validate (+ mock-LLM writer test) -> [AI writer] -> TTS (edge-tts
+#   per scene) -> timings -> silent render -> mix -> mux -> dense text QA
+#   -> post-render gate -> summary -> artifact -> release asset
 
 on:
   workflow_dispatch:
     inputs:
+      topic:
+        description: "AI writer topic (leave empty to use scene_file instead)"
+        required: false
+        default: ""
+        type: string
+      beats:
+        description: "AI writer: number of scenes (3-10, used when topic is set)"
+        required: false
+        default: "6"
+        type: string
       scene_file:
-        description: "Scene JSON file to build (e.g. examples/dns.json)"
-        required: true
+        description: "Scene JSON file to build when topic is empty (e.g. examples/dns.json)"
+        required: false
         default: "examples/dns.json"
         type: string
 
@@ -19,8 +33,44 @@ permissions:
   contents: write
 
 jobs:
+  icon-sheet:
+    name: icon sheet (15 actor types)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install Node dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Locate Chrome
+        run: |
+          CHROME="$(command -v google-chrome || command -v google-chrome-stable || command -v chromium || command -v chromium-browser || true)"
+          if [ -z "$CHROME" ] && [ -x /opt/google/chrome/chrome ]; then CHROME=/opt/google/chrome/chrome; fi
+          if [ -z "$CHROME" ]; then echo "::error::No google-chrome or chromium found on the runner"; exit 1; fi
+          echo "CHROME_PATH=$CHROME" >> "$GITHUB_ENV"
+          "$CHROME" --version
+
+      - name: Render icon sheet PNG (templates/explainer2d/icons.html)
+        run: node tools/icon-sheet.mjs out/icon-sheet
+
+      - name: Upload icon sheet PNG
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: icon-sheet-${{ github.run_number }}-${{ github.run_attempt }}
+          path: out/icon-sheet/icon-sheet.png
+          if-no-files-found: warn
+          retention-days: 14
+
   explainer:
-    name: explainer (${{ inputs.scene_file }})
+    name: explainer (${{ inputs.topic != '' && inputs.topic || inputs.scene_file }})
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -54,14 +104,44 @@ jobs:
           python3 -m pip install --disable-pip-version-check edge-tts numpy scipy pillow
           python3 -c "import edge_tts, numpy, scipy, PIL; print('python deps ok')"
 
+      - name: Test AI writer retry loop with mock LLM (no API key)
+        run: node tests/mock-llm.mjs
+
       - name: Resolve inputs
+        env:
+          TOPIC_INPUT: ${{ inputs.topic }}
+          BEATS_INPUT: ${{ inputs.beats }}
+          SCENE_INPUT: ${{ inputs.scene_file }}
         run: |
-          SCENE="${{ inputs.scene_file }}"
+          TOPIC="$(printf '%s' "$TOPIC_INPUT" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+          if [ -n "$TOPIC" ]; then
+            SLUG="$(printf '%s' "$TOPIC" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9]\+/-/g; s/^-//; s/-$//' | cut -c1-48)"
+            if [ -z "$SLUG" ]; then SLUG="topic"; fi
+            SCENE="scenes/generated/${SLUG}.json"
+            echo "GENERATED=true" >> "$GITHUB_ENV"
+            echo "TOPIC=$TOPIC" >> "$GITHUB_ENV"
+            echo "BEATS=${BEATS_INPUT:-6}" >> "$GITHUB_ENV"
+          else
+            SCENE="$SCENE_INPUT"
+            echo "GENERATED=false" >> "$GITHUB_ENV"
+          fi
           NAME="$(basename "$SCENE" .json | sed 's/[^a-zA-Z0-9_-]/-/g')"
           echo "SCENE_FILE=$SCENE" >> "$GITHUB_ENV"
           echo "NAME=$NAME" >> "$GITHUB_ENV"
           echo "OUT_DIR=out/$NAME" >> "$GITHUB_ENV"
-          echo "scene=$SCENE name=$NAME out=out/$NAME"
+          echo "scene=$SCENE name=$NAME out=out/$NAME generated=${GENERATED:-see env}"
+
+      - name: AI writer (topic -> scene JSON)
+        id: write
+        if: env.GENERATED == 'true'
+        env:
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          LLM_MODEL: ${{ secrets.LLM_MODEL }}
+          LLM_BASE_URL: ${{ secrets.LLM_BASE_URL }}
+        run: |
+          node tools/write-scene.mjs --out "$SCENE_FILE"
+          echo "---- writer report ----"
+          cat "$SCENE_FILE.report.json"
 
       - name: Set CHROME_PATH and record environment
         run: |
@@ -73,6 +153,9 @@ jobs:
           {
             echo "scene_file=$SCENE_FILE"
             echo "name=$NAME"
+            echo "generated=${GENERATED:-false}"
+            echo "topic=${TOPIC:-}"
+            echo "beats=${BEATS:-}"
             echo "chrome_path=$CHROME"
             echo "chrome_version=$("$CHROME" --version 2>&1)"
             echo "extra_chrome_args=${EXTRA_CHROME_ARGS:-<none>}"
@@ -122,6 +205,17 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+      - name: Upload generated scene JSON (+ writer report)
+        if: always() && env.GENERATED == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: generated-scene-${{ env.NAME }}-${{ github.run_number }}-${{ github.run_attempt }}
+          path: |
+            scenes/generated/${{ env.NAME }}.json
+            scenes/generated/${{ env.NAME }}.json.report.json
+          if-no-files-found: warn
+          retention-days: 14
+
       - name: Publish MP4 as GitHub release asset
         id: release
         if: steps.build.outcome == 'success' && steps.dense.outcome == 'success' && steps.gate.outcome == 'success'
@@ -140,9 +234,9 @@ jobs:
       - name: Verdict
         if: always()
         run: |
-          echo "validate=${{ steps.validate.outcome }} build=${{ steps.build.outcome }} dense=${{ steps.dense.outcome }} gate=${{ steps.gate.outcome }} release=${{ steps.release.outcome }}"
+          echo "write=${{ steps.write.outcome }} validate=${{ steps.validate.outcome }} build=${{ steps.build.outcome }} dense=${{ steps.dense.outcome }} gate=${{ steps.gate.outcome }} release=${{ steps.release.outcome }}"
           if [ "${{ steps.validate.outcome }}" != "success" ] || [ "${{ steps.build.outcome }}" != "success" ] || [ "${{ steps.dense.outcome }}" != "success" ] || [ "${{ steps.gate.outcome }}" != "success" ]; then
-            echo "::error::explainer build FAILED for $SCENE_FILE (validate=${{ steps.validate.outcome }} build=${{ steps.build.outcome }} dense=${{ steps.dense.outcome }} gate=${{ steps.gate.outcome }})"
+            echo "::error::explainer build FAILED for $SCENE_FILE (write=${{ steps.write.outcome }} validate=${{ steps.validate.outcome }} build=${{ steps.build.outcome }} dense=${{ steps.dense.outcome }} gate=${{ steps.gate.outcome }})"
             exit 1
           fi
           echo "explainer build PASSED for $SCENE_FILE"
