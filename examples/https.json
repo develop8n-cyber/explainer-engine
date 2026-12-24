@@ -6,13 +6,13 @@
       "narration": "Without protection, your password and private data travel across the network like a postcard.",
       "title": "A postcard anyone can read",
       "actors": [
-        { "id": "browser", "type": "client", "x": 0.5, "y": 0.14, "label": "Your browser" },
+        { "id": "user", "type": "person", "x": 0.5, "y": 0.14, "label": "You" },
         { "id": "router", "type": "router", "x": 0.5, "y": 0.55, "label": "Network router" },
         { "id": "server", "type": "server", "x": 0.5, "y": 0.96, "label": "Web server" }
       ],
       "flows": [
-        { "from": "browser", "to": "router", "at": 0.06, "label": "Plain data" },
-        { "from": "router", "to": "server", "at": 0.45, "label": "On the wire" }
+        { "from": "user", "to": "router", "at": 0.06, "label": "Plain data", "payload": "plain" },
+        { "from": "router", "to": "server", "at": 0.45, "label": "On the wire", "payload": "plain" }
       ],
       "highlight": ["router"],
       "camera": { "focus": "router" }
@@ -23,10 +23,10 @@
       "actors": [
         { "id": "browser", "type": "client", "x": 0.14, "y": 0.24, "label": "Your browser" },
         { "id": "server", "type": "server", "x": 0.86, "y": 0.24, "label": "Web server" },
-        { "id": "cert", "type": "record", "x": 0.5, "y": 0.8, "label": "Certificate" }
+        { "id": "cert", "type": "shield", "x": 0.5, "y": 0.8, "label": "Certificate" }
       ],
       "flows": [
-        { "from": "browser", "to": "server", "at": 0.05 },
+        { "from": "browser", "to": "server", "at": 0.05, "both": true },
         { "from": "server", "to": "cert", "at": 0.3, "label": "Sends cert" },
         { "from": "cert", "to": "browser", "at": 0.58, "label": "Check cert" }
       ],
@@ -39,10 +39,10 @@
       "actors": [
         { "id": "browser", "type": "client", "x": 0.14, "y": 0.26, "label": "Your browser" },
         { "id": "server", "type": "server", "x": 0.86, "y": 0.26, "label": "Web server" },
-        { "id": "key", "type": "record", "x": 0.5, "y": 0.8, "label": "Session key" }
+        { "id": "key", "type": "key", "x": 0.5, "y": 0.8, "label": "Session key" }
       ],
       "flows": [
-        { "from": "browser", "to": "server", "at": 0.08, "label": "Agree" },
+        { "from": "browser", "to": "server", "at": 0.08, "label": "Agree", "both": true },
         { "from": "server", "to": "key", "at": 0.42, "label": "Shared key" }
       ],
       "highlight": ["key"],
@@ -53,15 +53,15 @@
       "title": "Encrypted on the wire",
       "actors": [
         { "id": "browser", "type": "client", "x": 0.08, "y": 0.26, "label": "Your browser" },
-        { "id": "router", "type": "router", "x": 0.5, "y": 0.26, "label": "Network router" },
+        { "id": "cloud", "type": "cloud", "x": 0.5, "y": 0.26, "label": "The internet" },
         { "id": "server", "type": "server", "x": 0.92, "y": 0.26, "label": "Web server" }
       ],
       "flows": [
-        { "from": "browser", "to": "router", "at": 0.08 },
-        { "from": "router", "to": "server", "at": 0.42 }
+        { "from": "browser", "to": "cloud", "at": 0.08, "label": "Scrambled", "payload": "encrypted" },
+        { "from": "cloud", "to": "server", "at": 0.42, "label": "Random noise", "payload": "encrypted" }
       ],
-      "highlight": ["router"],
-      "camera": { "focus": "router" }
+      "highlight": ["cloud"],
+      "camera": { "focus": "cloud" }
     },
     {
       "narration": "Only your browser and the web server hold the key, so the data stays private.",
@@ -69,12 +69,12 @@
       "actors": [
         { "id": "browser", "type": "client", "x": 0.14, "y": 0.26, "label": "Your browser" },
         { "id": "server", "type": "server", "x": 0.86, "y": 0.26, "label": "Web server" },
-        { "id": "data", "type": "record", "x": 0.5, "y": 0.8, "label": "Private data" }
+        { "id": "data", "type": "lock", "x": 0.5, "y": 0.8, "label": "Encrypted data" }
       ],
       "flows": [
-        { "from": "browser", "to": "data", "at": 0.1, "label": "Encrypted" },
+        { "from": "browser", "to": "data", "at": 0.1, "label": "Encrypted", "payload": "encrypted" },
         { "from": "server", "to": "data", "at": 0.35, "label": "Decrypt" },
-        { "from": "browser", "to": "server", "at": 0.58 }
+        { "from": "browser", "to": "server", "at": 0.58, "payload": "encrypted" }
       ],
       "highlight": ["data"],
       "camera": { "focus": "data" }
@@ -85,14 +85,14 @@
       "actors": [
         { "id": "browser", "type": "client", "x": 0.14, "y": 0.26, "label": "Your browser" },
         { "id": "server", "type": "server", "x": 0.86, "y": 0.26, "label": "Web server" },
-        { "id": "page", "type": "record", "x": 0.5, "y": 0.8, "label": "HTTPS page" }
+        { "id": "page", "type": "lock", "x": 0.5, "y": 0.8, "label": "Padlock" }
       ],
       "flows": [
-        { "from": "browser", "to": "server", "at": 0.1 },
-        { "from": "server", "to": "page", "at": 0.45, "label": "Secure page" }
+        { "from": "browser", "to": "server", "at": 0.1, "label": "Encrypted", "both": true, "payload": "encrypted" },
+        { "from": "server", "to": "page", "at": 0.45, "label": "Secure page", "payload": "encrypted" }
       ],
-      "highlight": ["browser"],
-      "camera": { "focus": "browser" }
+      "highlight": ["page"],
+      "camera": { "focus": "page" }
     }
   ]
 }
