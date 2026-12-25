@@ -1,0 +1,211 @@
+name: story3d
+
+# Stage B: JSON-driven, voice-first toy-3D story / riddle (9:16, 1080x1920, 30 fps, English).
+# Everything renders here on GitHub Actions; nothing is rendered locally.
+#
+#   validator tests -> validate story JSON -> edge-tts per spoken scene (voice + rate)
+#   -> voice-first timings (silent pause scene = real silence) -> silent 3D render
+#   (page errors + WebGL context loss captured) -> voice-only master (-14 LUFS)
+#   -> mux final.mp4 -> post-render gate (ffprobe, volume, black, freeze, pause silence,
+#   8 frames, stills, caption sync, answer secrecy, page health, timing + peak RSS)
+#   -> optional quality=low comparison render of the same story -> release asset -> artifact
+
+on:
+  workflow_dispatch:
+    inputs:
+      story_file:
+        description: "Story JSON to build (e.g. examples/riddle-night-watcher.json)"
+        required: false
+        default: "examples/riddle-night-watcher.json"
+        type: string
+      quality:
+        description: "Render quality: high (default), low, or both (high + low comparison of the same story)"
+        required: false
+        default: "high"
+        type: choice
+        options:
+          - high
+          - low
+          - both
+
+permissions:
+  contents: write
+
+concurrency:
+  group: story3d-${{ github.ref }}-${{ inputs.story_file }}
+  cancel-in-progress: false
+
+jobs:
+  story:
+    name: story3d (${{ inputs.story_file }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    env:
+      PYTHON: python3
+      # Headless Chrome on the runner has no GPU: use SwiftShader for WebGL.
+      EXTRA_CHROME_ARGS: "--enable-unsafe-swiftshader --use-angle=swiftshader"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install system packages (ffmpeg, fonts-inter)
+        run: |
+          sudo apt-get update -qq
+          if ! sudo apt-get install -y -qq ffmpeg fonts-inter; then
+            echo "fonts-inter package unavailable, trying fonts-inter-variable"
+            sudo apt-get install -y -qq ffmpeg fonts-inter-variable
+          fi
+          ffmpeg -version | head -n 1
+          fc-list | grep -i "inter" | head -n 3 || true
+
+      - name: Install Node and Python dependencies
+        run: |
+          npm ci --no-audit --no-fund
+          python3 -m pip install --disable-pip-version-check edge-tts numpy scipy pillow
+          python3 -c "import edge_tts, numpy, scipy, PIL; print('python deps ok')"
+
+      - name: Validator tests (good example + 3 broken story JSON files)
+        run: node tools/story-validator-tests.mjs
+
+      - name: Resolve inputs
+        env:
+          STORY_INPUT: ${{ inputs.story_file }}
+          QUALITY_INPUT: ${{ inputs.quality }}
+        run: |
+          STORY="$(printf '%s' "$STORY_INPUT" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+          if [ -z "$STORY" ]; then STORY="examples/riddle-night-watcher.json"; fi
+          if [ ! -f "$STORY" ]; then echo "::error::story file not found: $STORY"; exit 1; fi
+          NAME="$(basename "$STORY" .json | sed 's/[^a-zA-Z0-9_-]/-/g')"
+          QUALITY="$(printf '%s' "$QUALITY_INPUT" | tr '[:upper:]' '[:lower:]')"
+          case "$QUALITY" in high|low|both) ;; *) QUALITY="high" ;; esac
+          echo "STORY_FILE=$STORY" >> "$GITHUB_ENV"
+          echo "NAME=$NAME" >> "$GITHUB_ENV"
+          echo "QUALITY=$QUALITY" >> "$GITHUB_ENV"
+          echo "OUT_DIR=out/$NAME" >> "$GITHUB_ENV"
+          echo "OUT_DIR_LOW=out/$NAME-low" >> "$GITHUB_ENV"
+          echo "story=$STORY name=$NAME out=out/$NAME quality=$QUALITY"
+
+      - name: Set CHROME_PATH and record environment
+        run: |
+          CHROME="$(command -v google-chrome || command -v google-chrome-stable || command -v chromium || command -v chromium-browser || true)"
+          if [ -z "$CHROME" ] && [ -x /opt/google/chrome/chrome ]; then CHROME=/opt/google/chrome/chrome; fi
+          if [ -z "$CHROME" ]; then echo "::error::No google-chrome or chromium found on the runner"; exit 1; fi
+          echo "CHROME_PATH=$CHROME" >> "$GITHUB_ENV"
+          mkdir -p "$OUT_DIR/logs"
+          {
+            echo "story_file=$STORY_FILE"
+            echo "name=$NAME"
+            echo "quality=$QUALITY"
+            echo "chrome_path=$CHROME"
+            echo "chrome_version=$("$CHROME" --version 2>&1)"
+            echo "extra_chrome_args=${EXTRA_CHROME_ARGS:-<none>}"
+            echo "node=$(node --version)"
+            echo "python=$(python3 --version 2>&1)"
+            echo "ffmpeg=$(ffmpeg -version | head -n 1)"
+            echo "edge_tts=$(python3 -c "import importlib.metadata as m; print(m.version('edge-tts'))" 2>&1)"
+            echo "numpy=$(python3 -c "import numpy; print(numpy.__version__)" 2>&1)"
+            echo "pillow=$(python3 -c "import PIL; print(PIL.__version__)" 2>&1)"
+            echo "runner_image=$ImageOS $ImageVersion"
+            echo "run_url=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          } | tee "$OUT_DIR/env.txt"
+
+      - name: Validate story JSON
+        id: validate
+        run: node tools/validate-story.mjs "$STORY_FILE"
+
+      - name: Build story 3D — high quality (TTS -> timings -> render -> mix -> final.mp4)
+        id: build_high
+        if: steps.validate.outcome == 'success' && (env.QUALITY == 'high' || env.QUALITY == 'both')
+        run: |
+          mkdir -p "$OUT_DIR"
+          /usr/bin/time -v -o "$OUT_DIR/time.log" node tools/build-story.mjs "$STORY_FILE" --out "$OUT_DIR" --quality high
+          cp "$OUT_DIR/build.log" "$OUT_DIR/logs/build-hi.log" 2>/dev/null || true
+
+      - name: Post-render gate — high quality
+        id: gate_high
+        if: steps.build_high.outcome == 'success'
+        run: node tools/story-gate.mjs "$OUT_DIR"
+
+      - name: Build story 3D — low quality (comparison only, same story)
+        id: build_low
+        if: steps.validate.outcome == 'success' && env.QUALITY == 'both'
+        run: |
+          mkdir -p "$OUT_DIR_LOW"
+          /usr/bin/time -v -o "$OUT_DIR_LOW/time.log" node tools/build-story.mjs "$STORY_FILE" --out "$OUT_DIR_LOW" --quality low
+          cp "$OUT_DIR_LOW/build.log" "$OUT_DIR_LOW/logs/build-low.log" 2>/dev/null || true
+
+      - name: Post-render gate — low quality
+        id: gate_low
+        if: steps.build_low.outcome == 'success'
+        run: node tools/story-gate.mjs "$OUT_DIR_LOW"
+
+      - name: High vs low comparison report
+        id: compare
+        if: steps.gate_high.outcome == 'success' && steps.gate_low.outcome == 'success'
+        run: node tools/story-compare.mjs "$OUT_DIR" "$OUT_DIR_LOW" | tee "$OUT_DIR/quality-compare.txt"
+
+      - name: Publish MP4 as GitHub release asset (selected quality only)
+        id: release
+        if: steps.gate_high.outcome == 'success' || (env.QUALITY == 'low' && steps.gate_low.outcome == 'success')
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ "$QUALITY" = "low" ]; then SRC="$OUT_DIR_LOW"; Q="low"; else SRC="$OUT_DIR"; Q="high"; fi
+          TITLE="$(node -e "console.log(JSON.parse(require('fs').readFileSync(process.argv[1],'utf8')).title)" "$SRC/timings.json")"
+          TAG="story3d-${NAME}-${Q}-r${GITHUB_RUN_NUMBER}-a${GITHUB_RUN_ATTEMPT}"
+          ASSET="/tmp/story3d-${NAME}-${Q}.mp4"
+          cp "$SRC/final.mp4" "$ASSET"
+          echo "tag=$TAG title=$TITLE quality=$Q asset=$ASSET src=$SRC"
+          gh release create "$TAG" "$ASSET" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$TITLE" --notes "$TITLE"
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json url,assets
+
+      - name: Upload artifact (MP4, SRT, timings, QC reports, stills, 8 frames, logs)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: story3d-${{ env.NAME }}-${{ github.run_number }}-${{ github.run_attempt }}
+          path: |
+            out/${{ env.NAME }}/
+            out/${{ env.NAME }}-low/
+            !out/${{ env.NAME }}/*.wav
+            !out/${{ env.NAME }}/master.wav
+            !out/${{ env.NAME }}/voice.wav
+            !out/${{ env.NAME }}/video-silent.mp4
+            !out/${{ env.NAME }}-low/*.wav
+            !out/${{ env.NAME }}-low/master.wav
+            !out/${{ env.NAME }}-low/voice.wav
+            !out/${{ env.NAME }}-low/video-silent.mp4
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Verdict
+        if: always()
+        run: |
+          echo "validate=${{ steps.validate.outcome }} build_high=${{ steps.build_high.outcome }} gate_high=${{ steps.gate_high.outcome }} build_low=${{ steps.build_low.outcome }} gate_low=${{ steps.gate_low.outcome }} compare=${{ steps.compare.outcome }} release=${{ steps.release.outcome }}"
+          if [ "${{ steps.validate.outcome }}" != "success" ]; then
+            echo "::error::story3d FAILED: validation"; exit 1
+          fi
+          if [ "$QUALITY" = "high" ] || [ "$QUALITY" = "both" ]; then
+            if [ "${{ steps.build_high.outcome }}" != "success" ] || [ "${{ steps.gate_high.outcome }}" != "success" ]; then
+              echo "::error::story3d FAILED (high): build=${{ steps.build_high.outcome }} gate=${{ steps.gate_high.outcome }}"; exit 1
+            fi
+          fi
+          if [ "$QUALITY" = "low" ]; then
+            if [ "${{ steps.build_low.outcome }}" != "success" ] || [ "${{ steps.gate_low.outcome }}" != "success" ]; then
+              echo "::error::story3d FAILED (low): build=${{ steps.build_low.outcome }} gate=${{ steps.gate_low.outcome }}"; exit 1
+            fi
+          fi
+          if [ "$QUALITY" = "both" ] && [ "${{ steps.gate_low.outcome }}" != "success" ]; then
+            echo "::error::story3d comparison build FAILED (low): build=${{ steps.build_low.outcome }} gate=${{ steps.gate_low.outcome }}"; exit 1
+          fi
+          echo "story3d PASSED for $STORY_FILE (quality=$QUALITY)"

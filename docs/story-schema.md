@@ -1,0 +1,133 @@
+# Story3D (toy 3D story / riddle) — schema and pipeline
+
+New, self-contained pipeline for 9:16 (1080x1920, 30 fps) toy-3D stories and riddles.
+It does not touch `templates/explainer2d`, `styles/` or `tools/build-explainer.mjs`.
+
+| File | Purpose |
+| --- | --- |
+| `templates/story3d/index.html` | Page: ExplainerStage + `createStoryStage`; loads `?scene=&timings=&quality=`. |
+| `templates/story3d/schema.json` | JSON Schema (draft-07) for the story JSON. |
+| `core/runtime/story-kit.js` | Three.js kit: looks, toys, props, IK legs, actions, cameras, 2D overlay, reveal banner. |
+| `tools/validate-story.mjs` | Validator with semantic rules, forbid-list and answer secrecy. `node tools/validate-story.mjs <story.json> [--json]`. |
+| `tools/story-render.mjs` | Headless renderer (cloned from `core/render/render-video.mjs`); fails on page errors / WebGL context loss. |
+| `tools/build-story.mjs` | validate -> edge-tts per spoken scene -> timings -> render -> voice-only master -> final.mp4. |
+| `tools/story-gate.mjs` | Post-render gate (ffprobe, volume, black, freeze, pause silence, frames, stills, sync, page health, RSS). |
+| `tools/story-compare.mjs` | High vs low quality comparison of the same story. |
+| `tools/story-validator-tests.mjs` | Validator tests: good example + 3 broken JSON files. |
+| `tests/story-bad-*.json` | Deliberately broken inputs (unknown keys, bad references, broken rules). |
+| `examples/riddle-night-watcher.json` | Stage B riddle: 4 scenes, 4 s silent pause, reveal at the end. |
+| `.github/workflows/story.yml` | CI: validate, build, gate, optional low-quality comparison, release asset, artifact. |
+
+## Run
+
+GitHub Actions -> `story3d` -> Run workflow:
+
+- `story_file`: `examples/riddle-night-watcher.json` (default)
+- `quality`: `high` (default), `low`, or `both` (renders the same story at high and low for comparison)
+
+Local: `node tools/validate-story.mjs examples/riddle-night-watcher.json` (validation only; nothing renders locally).
+
+## Story JSON
+
+```jsonc
+{
+  "version": 1,
+  "format": "riddle",            // "riddle" | "fable"
+  "title": "The Silent Watcher",
+  "answer": "a shadow",          // riddles only; never spoken or shown before the reveal
+  "voice": "en-GB-RyanNeural",   // one of the 48 voices verified by .github/workflows/voices.yml
+  "rate": "+0%",                 // optional: -10% | -5% | +0% | +5% | +10%
+  "quality": "high",             // optional default; the workflow input overrides it
+  "cast": [
+    { "id": "mira", "kind": "person", "color": "teal", "scale": 1.0,
+      "voice": "en-US-JennyNeural", "rate": "+0%" }   // voice/rate optional per cast member
+  ],
+  "scenes": [
+    {
+      "title": "The Meadow Walk",   // top-left chip, max 40 chars
+      "look": "meadow-day",
+      "shot": "push_in",            // "wide" | "push_in"
+      "narration": "...",           // plain ASCII English; required unless "pause" is set
+      "voice": "...", "rate": "+5%", // optional per-scene override
+      "speaker": "mira",            // optional cast id -> uses that member's voice/rate
+      "actors": [{ "id": "mira", "x": -0.6, "z": 0, "facing": "right" }],
+      "props": [{ "type": "tree", "x": 2.4, "z": -2.8, "scale": 1.0 }],
+      "actions": [{ "actor": "mira", "action": "walk_to", "at": 0.12, "dur": 0.72, "x": 0.4 }]
+    },
+    { "title": "Hold Still", "look": "meadow-day", "shot": "wide", "pause": 4, "actors": [...], "props": [...] },
+    { "title": "The Answer", "look": "meadow-day", "shot": "push_in", "reveal": "A SHADOW", "narration": "...", "actors": [...] }
+  ]
+}
+```
+
+### Timing and action fractions
+
+- `at` and `dur` are fractions of the scene's own duration (0..1); `at + dur <= 1`.
+- An action that runs to the end of the scene (`at + dur >= 1`) stays held until the cut.
+- `pause` is in seconds (2..10) and only valid on a scene without narration, actions or reveal.
+- A riddle has exactly one pause scene and exactly one reveal, in the last spoken scene.
+- An actor has to be listed in the scene's `actors[]`; action `actor` references that id.
+
+### Stage B vocabulary (validator enforces these enums)
+
+- `kind`: `person`
+- `color`: red, orange, gold, yellow, green, teal, blue, purple, pink, brown, grey, white, black
+- `look`: `meadow-day`
+- `shot`: `wide`, `push_in`
+- `facing`: `front`, `left`, `right`
+- `prop`: `tree`, `bush`, `rock`, `sign`, `field`
+- `action` and its keys:
+  - `walk_to` : `x` (destination, -1.2..1.2; -0.9..0.9 in `push_in`), optional `at`, `dur`
+  - `point`   : `dir` = `left` | `right` | `up` | `sky`, optional `at`, `dur`
+  - `jump`    : optional `height` (0.2..1.2 world units), `at`, `dur`
+  - `appear`  : optional `at`, `dur`
+- `rate`: `-10%`, `-5%`, `+0%`, `+5%`, `+10%`
+
+### Placement limits
+
+- actors: `x` in -1.2..1.2 (`push_in`: -0.9..0.9), `z` in -0.5..0.5, at least 0.55 apart
+- pointing: in `wide`, `left/right` needs |x| <= 0.85 and `up/sky` |x| <= 1.05; in `push_in`, 0.6 / 0.8
+- props: `x` in -3..3, `z` in -3..1, `scale` in 0.4..1.8, at least 0.45 from every actor
+
+### Writing rules
+
+- Plain ASCII English only, no markup. Words: riddle 28-70, fable 85-165.
+- Forbid-list: violence, weapons, adult content, profanity, real people/brands, religion, politics.
+- Narrate only actions a toy can show (`walk_to`, `point`, `jump`, `appear`). Words such as
+  "fly", "swim", "fight", "run", "climb", "dance" are rejected by the validator.
+- Riddles: the `answer` (and `reveal`) must not appear in the title or any text before the reveal scene.
+- `reveal` text must contain the answer word (case-insensitive).
+
+## Pipeline (tools/build-story.mjs)
+
+1. Validate the story JSON; any error stops the build before TTS.
+2. edge-tts (`core/audio/tts_align.py`, unchanged) per spoken scene with `--voice` and `--rate`.
+   Voice precedence: scene `voice` -> cast `speaker.voice` -> story `voice` (rate likewise).
+   Only `engine: "edge-tts"` is accepted; the offline fallback is rejected.
+3. Voice-first timeline (same as `tools/build-explainer.mjs`): each spoken scene starts after the
+   previous scene's audio + 0.35 s; pause scenes last exactly `pause` seconds with no gap;
+   0.8 s tail after the last scene. Outputs `timings.json` (all scenes), `voice-timings.json`
+   (spoken scenes only, fed to unchanged `tools/assemble_voice.py`) and `captions.srt`.
+4. Silent 3D render with `tools/story-render.mjs`; page errors, console errors and
+   `webglcontextlost` fail the render.
+5. `core/audio/mix_master.py --bgm none --voice voice.wav --voice-offset 0` -> voice-only master
+   normalized to -14 LUFS; the pause is real digital silence.
+6. `ffmpeg` mux without `-shortest`: video re-encoded with `scale=in_range=pc:out_range=tv,format=yuv420p`
+   (libx264 crf 18), audio AAC 192k 48 kHz.
+
+## Quality
+
+- `high` (default): antialias on, PCFSoft shadow map 1024, ACES Filmic tone mapping, standard/toon
+  materials, no PMREM, no environment maps.
+- `low`: antialias off, shadow map off (same geometry, lights, materials, overlay).
+- `tools/story-compare.mjs` writes `quality-compare.json` (wall time, s/frame, peak RSS, size, gate result).
+
+## Gate (tools/story-gate.mjs)
+
+ffprobe (1080x1920, h264, yuv420p, 30 fps, exactly 1 video + 1 AAC stream, |video-audio| <= 0.15 s,
+frame count), volumedetect (-30..-12 dB), blackdetect (zero), freezedetect (`n=0.003:d=0.5`, zero —
+covers the pause), silencedetect -50 dB (real silence covering every pause window, no other
+silence > 1.5 s), 8 evenly spaced frames (gray std >= 8, consecutive diff >= 0.5), named stills
+(0.5 s, scene starts, mid walk/jump/point, pause start/mid/end, reveal, last second) plus a
+pause-motion pixel diff, caption/SRT match and first-word sync (<= 0.15 s), answer secrecy,
+page health, render timing and peak RSS from `/usr/bin/time -v`.

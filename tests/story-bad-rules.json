@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "format": "riddle",
+  "title": "The Moon Riddle",
+  "answer": "moon",
+  "voice": "en-GB-RyanNeural",
+  "cast": [
+    { "id": "fox", "kind": "person", "color": "orange" },
+    { "id": "owl", "kind": "person", "color": "grey" }
+  ],
+  "scenes": [
+    {
+      "title": "The Fight",
+      "look": "meadow-day",
+      "shot": "push_in",
+      "narration": "The fox grabs a knife and the owl can fly to the bright moon. The fox will fight and kill the night.",
+      "actors": [{ "id": "fox", "x": 1.15, "z": 0 }, { "id": "owl", "x": 1.2, "z": 0.1 }],
+      "props": [{ "type": "rock", "x": 1.1, "z": -0.2 }],
+      "actions": [
+        { "actor": "fox", "action": "point", "at": 0.2, "dur": 0.3, "dir": "left" },
+        { "actor": "fox", "action": "walk_to", "at": 0.55, "dur": 0.25, "x": 1.1 },
+        { "actor": "fox", "action": "dance", "at": 0.9, "dur": 0.3 }
+      ]
+    },
+    {
+      "title": "The Pause",
+      "look": "meadow-day",
+      "shot": "wide",
+      "pause": 1.5,
+      "narration": "This pause scene should not speak at all.",
+      "actors": [{ "id": "fox", "x": 0 }],
+      "actions": [{ "actor": "fox", "action": "jump", "at": 0.1, "dur": 0.3 }]
+    },
+    {
+      "title": "Too Soon",
+      "look": "meadow-day",
+      "shot": "wide",
+      "narration": "The moon is the answer and it hangs in the sky tonight.",
+      "actors": [{ "id": "fox", "x": 0.0 }]
+    }
+  ]
+}

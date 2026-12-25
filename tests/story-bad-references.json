@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "format": "fable",
+  "title": "Broken References",
+  "voice": "en-US-NobodyNeural",
+  "cast": [
+    { "id": "fox", "kind": "person", "color": "orange", "voice": "en-US-FakeNeural", "scale": 0.2 }
+  ],
+  "scenes": [
+    {
+      "title": "One",
+      "look": "meadow-day",
+      "shot": "wide",
+      "narration": "A short fable line with very few words.",
+      "actors": [{ "id": "fox", "x": 0.0 }, { "id": "owl", "x": 0.2 }],
+      "props": [{ "type": "lamp", "x": 0.3, "z": -1.0 }],
+      "actions": [
+        { "actor": "nobody", "action": "walk_to", "at": 0.1, "dur": 0.3 },
+        { "actor": "fox", "action": "point", "at": 0.2, "dur": 0.3 }
+      ]
+    },
+    {
+      "title": "Two",
+      "look": "meadow-day",
+      "narration": "Another line here for the fable test.",
+      "speaker": "owl",
+      "actors": [{ "id": "fox", "x": 0.0 }],
+      "actions": [{ "actor": "fox", "action": "walk_to", "at": 0.1, "dur": 0.3 }]
+    },
+    {
+      "title": "Three",
+      "look": "meadow-day",
+      "shot": "wide",
+      "narration": "The last short line of the fable.",
+      "actors": [{ "id": "fox", "x": 0.0 }]
+    }
+  ]
+}

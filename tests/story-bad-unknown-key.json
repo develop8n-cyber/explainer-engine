@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "format": "riddle",
+  "title": "Broken Keys",
+  "answer": "a moon",
+  "voice": "en-GB-RyanNeural",
+  "mood": "spooky",
+  "cast": [
+    { "id": "mira", "kind": "robot", "color": "teal", "hat": "yes" },
+    { "id": "mira", "kind": "person", "color": "chartreuse" }
+  ],
+  "scenes": [
+    {
+      "title": "One",
+      "look": "desert-noon",
+      "shot": "dolly_zoom",
+      "narration": "A short line here now.",
+      "actors": [{ "id": "mira", "x": 0.0 }],
+      "extra": true
+    },
+    {
+      "title": "Two",
+      "look": "meadow-day",
+      "shot": "wide",
+      "narration": "Another short line for this broken story.",
+      "actors": [{ "id": "mira", "x": 0.1 }]
+    },
+    {
+      "title": "Three",
+      "look": "meadow-day",
+      "shot": "wide",
+      "reveal": "A MOON",
+      "narration": "The final short line reveals the answer today.",
+      "actors": [{ "id": "mira", "x": 0.2 }]
+    }
+  ]
+}

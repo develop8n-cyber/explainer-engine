@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Story 3D</title>
+<style>
+  html, body { margin: 0; background: #0B1220; }
+</style>
+</head>
+<body>
+<script type="module">
+/*
+ * templates/story3d/index.html
+ * JSON-driven, voice-first toy-3D story / riddle on ExplainerStage (9:16, 1080x1920).
+ *
+ * Inputs (query or window.__STORY__ / window.__STORY_TIMINGS__):
+ *   ?scene=<path or url>     story JSON (templates/story3d/schema.json, validated by tools/validate-story.mjs)
+ *   ?timings=<path or url>   timings.json produced by tools/build-story.mjs
+ *   ?quality=high|low        renderer quality (default: story.quality or "high")
+ *
+ * Page errors and WebGL context loss are collected in window.__STORY_ERRORS__ /
+ * window.__STORY_CONTEXT_LOST__ so tools/story-render.mjs can fail the build.
+ */
+import { ExplainerStage } from "/core/runtime/stage.js";
+import { createStoryStage } from "/core/runtime/story-kit.js";
+
+window.__STORY_ERRORS__ = window.__STORY_ERRORS__ || [];
+window.__STORY_CONTEXT_LOST__ = window.__STORY_CONTEXT_LOST__ || 0;
+window.addEventListener("error", (ev) => {
+  window.__STORY_ERRORS__.push(`error: ${ev.message || (ev.error && ev.error.message) || "unknown"}`);
+});
+window.addEventListener("unhandledrejection", (ev) => {
+  const r = ev.reason;
+  window.__STORY_ERRORS__.push(`unhandledrejection: ${(r && r.message) || String(r)}`);
+});
+
+const params = new URLSearchParams(window.location.search);
+
+const st = new ExplainerStage({
+  id: "story3d",
+  title: "Story 3D",
+  duration: 1,
+  fps: 30,
+  bg: "#0B1220",
+  aspect: "9:16",
+});
+
+// ---------------------------------------------------------------- input loading
+function resolveUrl(p) {
+  if (/^(https?:)?\/\//.test(p) || p.startsWith("/")) return p;
+  return "/" + p.replace(/^\.?\//, "");
+}
+
+async function loadJson(paramValue, globalValue, label) {
+  const src = globalValue !== undefined ? globalValue : paramValue;
+  if (src === undefined || src === null || src === "") return null;
+  if (typeof src === "string") {
+    const url = resolveUrl(src);
+    const res = await fetch(url, { cache: "no-store" });
+    if (!res.ok) throw new Error(`Could not load ${label} from ${url} (HTTP ${res.status})`);
+    return await res.json();
+  }
+  return src;
+}
+
+// Preview-only fallback when no timings.json is given: 4 s per scene + 0.35 s gaps.
+function fallbackTimings(story) {
+  let cursor = 0;
+  const scenes = [];
+  story.scenes.forEach((sc, i) => {
+    const dur = sc.pause ? Number(sc.pause) : 4.0;
+    scenes.push({
+      index: i,
+      title: sc.title,
+      start: Number(cursor.toFixed(3)),
+      end: Number((cursor + dur).toFixed(3)),
+      pause: sc.pause || null,
+      fallback: true,
+    });
+    cursor += dur + 0.35;
+  });
+  return {
+    fallback: true,
+    title: story.title,
+    voice: story.voice,
+    fps: 30,
+    width: 1080,
+    height: 1920,
+    duration: Number((cursor - 0.35 + 0.8).toFixed(3)),
+    scenes,
+    cues: [],
+  };
+}
+
+// ---------------------------------------------------------------- boot
+(async () => {
+  try {
+    const story = await loadJson(params.get("scene"), window.__STORY__, "scene");
+    if (!story || !Array.isArray(story.scenes) || !story.scenes.length) {
+      throw new Error("No story given. Open index.html?scene=examples/riddle-night-watcher.json or set window.__STORY__.");
+    }
+    let timings = await loadJson(params.get("timings"), window.__STORY_TIMINGS__, "timings");
+    if (!timings) timings = fallbackTimings(story);
+
+    const qualityParam = (params.get("quality") || "").toLowerCase();
+    const quality = qualityParam === "low" || qualityParam === "high" ? qualityParam : (story.quality === "low" ? "low" : "high");
+
+    st.meta.id = (params.get("scene") || "story3d").split("/").pop().replace(/\.json$/i, "").replace(/[^a-z0-9_-]/gi, "-");
+    st.meta.title = story.title;
+    st.meta.duration = Number(timings.duration);
+    window.DUR = Number(timings.duration);
+    window.__STORY_SCENE__ = story;
+    window.__STORY_TIMINGS__ = timings;
+    document.title = story.title;
+
+    const app = createStoryStage(st, { story, timings, quality });
+    window.__STORY_INFO__ = app.info;
+    window.__STORY_QUALITY__ = quality;
+
+    st.start((t) => app.renderAt(t));
+  } catch (err) {
+    window.__STORY_ERRORS__.push(`load: ${err && err.stack ? err.stack : err}`);
+    window.__STORY_LOAD_ERROR__ = String(err && err.stack ? err.stack : err);
+    console.error("[story3d] load failed:", err);
+  }
+})();
+</script>
+</body>
+</html>
