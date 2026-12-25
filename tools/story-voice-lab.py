@@ -71,15 +71,15 @@ async def synth_one(voice: str, rate: str, out_mp3: str, pitch: str = None) -> d
         }
 
 
-async def run_limited(tasks, limit):
+async def run_limited(coros, limit):
     sem = asyncio.Semaphore(limit)
     results = []
 
-    async def wrapped(fn):
+    async def wrapped(coro):
         async with sem:
-            results.append(await fn())
+            results.append(await coro)
 
-    await asyncio.gather(*(wrapped(fn) for fn in tasks))
+    await asyncio.gather(*(wrapped(c) for c in coros))
     return results
 
 
