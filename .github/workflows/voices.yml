@@ -1,0 +1,68 @@
+name: story-voices
+
+# Stage A: verify every English edge-tts voice, synthesize the test sentence at
+# -10%, +0% and +5%, and test whether Communicate accepts pitch.
+# One artifact holds every MP3, the raw `edge-tts --list-voices` dump, and the
+# JSON report.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  voice-lab:
+    name: voice lab (English edge-tts voices)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install edge-tts and ffmpeg
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+          python3 -m pip install --disable-pip-version-check edge-tts
+          python3 -c "import importlib.metadata as m, edge_tts, inspect; print('edge-tts', m.version('edge-tts')); print(inspect.signature(edge_tts.Communicate.__init__))"
+          mkdir -p out/voices
+
+      - name: List all English voices (raw edge-tts CLI)
+        run: |
+          edge-tts --list-voices | tee out/voices/edge-tts-voices.txt
+          grep -i '^en-' out/voices/edge-tts-voices.txt | wc -l
+
+      - name: Synthesize test sentence and test pitch
+        run: python3 tools/story-voice-lab.py --out out/voices
+
+      - name: Print voice report summary
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import json, os
+          p = "out/voices/voices-report.json"
+          if not os.path.exists(p):
+              print("no voices-report.json")
+              raise SystemExit(0)
+          r = json.load(open(p, encoding="utf-8"))
+          print("english voices:", r["englishVoiceCount"])
+          print("ok voices:", len(r["synthesizedVoices"]))
+          print("failed voices:", r["failedVoices"])
+          print("defaults:", json.dumps(r["defaults"]))
+          print("pitch:", json.dumps(r["pitch"]))
+          for c in r["namedCandidates"]:
+              print(" ", c["voice"], "listed=", c["listedInEdgeTts"], "synthOk=", c["synthOk"])
+          PY
+
+      - name: Upload all voice samples and report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: voices-${{ github.run_number }}-${{ github.run_attempt }}
+          path: out/voices/
+          if-no-files-found: warn
+          retention-days: 30
