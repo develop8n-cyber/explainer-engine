@@ -45,7 +45,7 @@ const L1 = 0.47;
 const L2 = 0.47;
 const ANKLE_Y = 0.095;
 const SHOULDER_Y = 1.52;
-const SHOULDER_X = 0.37;
+const SHOULDER_X = 0.285; // inside the torso silhouette so a raised arm never floats
 const TAU = Math.PI * 2;
 
 // Camera framing (9:16 portrait, fov 34). At the wide distance the visible
@@ -458,9 +458,9 @@ function buildCharacter(member, quality) {
     cheek.rotation.y = side * 0.55;
     headGroup.add(cheek);
   }
-  // mouth (toggles open/closed)
-  const mouth = makeSphere(0.11, mat("#4A2024"), 1, 0.28, 0.32, 10);
-  mouth.position.set(0, -0.125, 0.352);
+  // mouth (toggles open/closed; sits on the face so it stays attached in profile)
+  const mouth = makeSphere(0.10, mat("#4A2024"), 1, 0.28, 0.3, 10);
+  mouth.position.set(0, -0.125, 0.325);
   headGroup.add(mouth);
   const mouthClosedY = mouth.scale.y;
   const mouthOpenY = 1.05;
@@ -472,6 +472,10 @@ function buildCharacter(member, quality) {
     const shoulder = new THREE.Group();
     shoulder.position.set(side * SHOULDER_X, SHOULDER_Y, 0);
     upper.add(shoulder);
+    // shoulder ball fills the joint for every arm rotation (no gap at the torso)
+    const shoulderBall = makeSphere(0.104, outfitMat, 1, 1, 1, 10);
+    shoulderBall.position.set(0, -0.015, 0);
+    shoulder.add(shoulderBall);
     const upperArm = makeCapsule(0.085, 0.4, outfitMat);
     upperArm.position.y = -0.2;
     shoulder.add(upperArm);
@@ -554,14 +558,6 @@ function facingAngle(facing) {
   if (facing === "right") return Math.PI / 2;
   if (facing === "left") return -Math.PI / 2;
   return 0;
-}
-
-// shortest-path angle interpolation
-function lerpAngle(a, b, w) {
-  let d = b - a;
-  while (d > Math.PI) d -= TAU;
-  while (d < -Math.PI) d += TAU;
-  return a + d * w;
 }
 
 // Gait foot offsets for action progress q in [0,1]; returns { A:{f,lift}, B:{f,lift}, u }
@@ -673,14 +669,26 @@ function updateActor(actorState, sceneState, timing, sceneDur, localT, p, t, isP
     }
   }
 
-  // facing: point left/right turns the actor toward that side; otherwise walk/base facing
+  // facing: walk direction wins; pointing never spins the actor, the pose adapts instead
   const baseA = baseAngle;
   let angle = baseA;
   if (facing === "left") angle = -Math.PI / 2;
   else if (facing === "right") angle = Math.PI / 2;
-  if (pointWeight > 0 && pointWorldDir) {
-    angle = lerpAngle(angle, facingAngle(pointWorldDir), pointWeight);
-  }
+
+  // pointing pose family, chosen from the actor's facing (constant within an action,
+  // so the ramp from idle to point is always continuous):
+  //  - profile: the camera-side arm reaches forward (side) or up-forward (up/sky)
+  //  - front, side point: the arm on that side lifts sideways in the screen plane, head turns
+  //  - front, up/sky point: the right arm lifts up beside the head, head looks up
+  const isProfile = Math.abs(Math.sin(angle)) > 0.5;
+  const profileSign = Math.sin(angle) >= 0 ? 1 : -1;
+  const isUpPoint = pointDir === "up" || pointDir === "sky";
+  const frontSidePoint = !isProfile && !isUpPoint;
+  const sideDest = pointWorldDir === "left" ? "left" : "right";
+  let pointArmKey = "right";
+  if (isProfile) pointArmKey = profileSign > 0 ? "left" : "right";
+  else if (frontSidePoint) pointArmKey = sideDest;
+  const headYawTarget = frontSidePoint ? (sideDest === "right" ? 0.42 : -0.42) : 0;
 
   root.position.set(x, jumpY, z);
   root.rotation.set(0, angle, 0);
@@ -688,17 +696,16 @@ function updateActor(actorState, sceneState, timing, sceneDur, localT, p, t, isP
   root.scale.setScalar(ch.baseScale * appearScale);
 
   const breath = Math.sin(t * 1.7 + phase * 2.1);
-  upper.position.set(0, 0.01 * breath + bounce, 0);
-  upper.rotation.set(bodyTilt, 0, 0.012 * Math.sin(t * 0.75 + phase * 1.7));
-  upper.scale.set(1, 1 + 0.008 * breath, 1);
-  ch.torso.scale.set(1 + 0.006 * breath, 1 + 0.01 * breath, 1 + 0.006 * breath);
+  upper.position.set(0, 0.016 * breath + bounce, 0);
+  upper.rotation.set(bodyTilt, 0, 0.028 * Math.sin(t * 0.75 + phase * 1.7));
+  upper.scale.set(1, 1 + 0.012 * breath, 1);
+  ch.torso.scale.set(1 + 0.012 * breath, 1 + 0.018 * breath, 1 + 0.012 * breath);
 
-  // head: idle bob/tilt, look up while pointing at the sky
-  const skyPoint = pointWeight > 0 && (pointDir === "up" || pointDir === "sky");
-  ch.headGroup.position.y = 2.06 + 0.007 * Math.sin(t * 1.7 + phase * 2.1 + 0.6);
-  ch.headGroup.rotation.x = -0.2 * pointWeight * (skyPoint ? 1 : 0.3) + 0.02 * Math.sin(t * 0.9 + phase * 3.1);
-  ch.headGroup.rotation.y = 0.08 * Math.sin(t * 0.55 + phase * 2.7) * (1 - pointWeight);
-  ch.headGroup.rotation.z = 0.03 * Math.sin(t * 0.8 + phase * 1.9);
+  // head: idle bob/tilt, look up while pointing at the sky, turn toward a sideways point
+  ch.headGroup.position.y = 2.06 + 0.012 * Math.sin(t * 1.7 + phase * 2.1 + 0.6);
+  ch.headGroup.rotation.x = -0.2 * pointWeight * (isUpPoint ? 1 : 0.3) + 0.02 * Math.sin(t * 0.9 + phase * 3.1);
+  ch.headGroup.rotation.y = headYawTarget * pointWeight + 0.08 * Math.sin(t * 0.55 + phase * 2.7) * (1 - pointWeight);
+  ch.headGroup.rotation.z = 0.045 * Math.sin(t * 0.8 + phase * 1.9);
 
   // blink (deterministic)
   const period = 3.1 + (phase % 1) * 0.9;
@@ -717,8 +724,8 @@ function updateActor(actorState, sceneState, timing, sceneDur, localT, p, t, isP
   for (const key of ["left", "right"]) {
     const arm = ch.arms[key];
     const side = arm.side;
-    let rx = 0.05 * Math.sin(t * 1.3 + phase * 2.0 + (key === "left" ? 0 : 1.1));
-    let rz = arm.restZ + 0.025 * Math.sin(t * 1.1 + phase * 1.3 + side);
+    let rx = 0.07 * Math.sin(t * 1.3 + phase * 2.0 + (key === "left" ? 0 : 1.1));
+    let rz = arm.restZ + 0.045 * Math.sin(t * 1.1 + phase * 1.3 + side);
     let elbowX = -0.14;
     if (walkActive > 0.01) {
       rx += (key === "left" ? 1 : -1) * walkSwing * 0.85;
@@ -736,21 +743,20 @@ function updateActor(actorState, sceneState, timing, sceneDur, localT, p, t, isP
   }
 
   if (pointWeight > 0) {
-    const isSideFacing = Math.abs(Math.sin(angle)) > 0.5;
-    const dirSign = Math.sin(angle) >= 0 ? 1 : -1;
-    // the arm nearest the camera in profile; right arm when facing the camera
-    const armKey = isSideFacing ? (dirSign > 0 ? "left" : "right") : "right";
-    const arm = ch.arms[armKey];
+    const arm = ch.arms[pointArmKey];
     const side = arm.side;
     let rx, rz, elbowX;
-    if (pointDir === "up" || pointDir === "sky") {
-      if (isSideFacing) {
+    if (isProfile) {
+      if (isUpPoint) {
         rx = -2.35; rz = side * 0.34; elbowX = -0.05;
       } else {
-        rx = -0.3; rz = side * 2.45; elbowX = -0.05;
+        rx = -1.5; rz = side * 0.1; elbowX = 0.0;
       }
+    } else if (isUpPoint) {
+      rx = -0.2; rz = side * 2.45; elbowX = -0.05;
     } else {
-      rx = -1.5; rz = side * 0.1; elbowX = 0.0;
+      // sideways lift in the screen plane toward the pointing side
+      rx = -0.12; rz = side * 1.52; elbowX = -0.04;
     }
     const w = clamp(pointWeight, 0, 1);
     arm.shoulder.rotation.x = lerp(arm.shoulder.rotation.x, rx, w);
@@ -818,18 +824,31 @@ function computeCamera(sceneState, timing, sceneDur, localT, p, t, actorsX) {
   const distMul = hasReveal ? 1.12 : 1.0;
   const k = Easing.easeInOutCubic(clamp(p, 0, 1));
   const actorCenter = actorsX.length ? actorsX.reduce((a, b) => a + b, 0) / actorsX.length : 0;
-  const swayX = 0.045 * Math.sin(t * 0.46 + idx * 1.3) + 0.02 * Math.sin(t * 0.97 + idx * 0.4);
-  const swayY = 0.025 * Math.sin(t * 0.39 + idx * 0.8);
+  // Silent pause scene: a dedicated hold drift (continuous lateral pan + slow push-in +
+  // a small arc). It is subtle but never stops, so the hold can never look frozen.
+  if (sceneState.def.pause) {
+    const hk = clamp(p, 0, 1);
+    const dir = idx % 2 === 0 ? 1 : -1;
+    return {
+      pos: { x: dir * (0.10 + 0.5 * hk), y: WIDE_CAM_Y + 0.10 * Math.sin(hk * Math.PI), z: WIDE_DIST * distMul - 0.85 * hk },
+      look: { x: dir * 0.32 * hk, y: WIDE_LOOK_Y + 0.03 * hk, z: 0 },
+      fov: 34,
+    };
+  }
+  // Always-on slow camera drift: lateral pan (two incommensurate sines) + breathing dolly.
+  const swayX = 0.16 * Math.sin(t * 0.62 + idx * 1.3) + 0.05 * Math.sin(t * 1.27 + idx * 0.4);
+  const swayY = 0.05 * Math.sin(t * 0.43 + idx * 0.8);
+  const dolly = 0.35 * Math.sin(t * 0.47 + idx * 0.9);
   let pos, look;
   if (shot === "push_in") {
-    const d = lerp(WIDE_DIST, PUSH_IN_DIST, k) * distMul;
+    const d = lerp(WIDE_DIST, PUSH_IN_DIST, k) * distMul + dolly;
     const cx = actorCenter * 0.55 * k;
     pos = { x: cx + swayX, y: lerp(WIDE_CAM_Y, PUSH_CAM_Y, k) + swayY, z: d };
-    look = { x: cx + 0.02 * Math.sin(t * 0.31 + idx), y: lerp(WIDE_LOOK_Y, PUSH_LOOK_Y, k), z: 0 };
+    look = { x: cx + 0.04 * Math.sin(t * 0.31 + idx), y: lerp(WIDE_LOOK_Y, PUSH_LOOK_Y, k), z: 0 };
   } else {
-    const d = WIDE_DIST * distMul;
+    const d = WIDE_DIST * distMul + dolly;
     pos = { x: swayX, y: WIDE_CAM_Y + swayY, z: d };
-    look = { x: 0.02 * Math.sin(t * 0.31 + idx), y: WIDE_LOOK_Y, z: 0 };
+    look = { x: 0.04 * Math.sin(t * 0.31 + idx), y: WIDE_LOOK_Y, z: 0 };
   }
   return { pos, look, fov: 34 };
 }

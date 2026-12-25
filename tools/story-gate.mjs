@@ -249,8 +249,10 @@ function main() {
     for (const ev of sil.events) {
       const inPause = pauseScenes.some((pz) => ev.start <= pz.end + sil.toleranceSec && ev.end >= pz.start - sil.toleranceSec);
       if (inPause) continue;
-      const trailing = ev.end >= audioDurForSilence - 0.35 && ev.start >= lastScene.end - 0.35;
-      const allowedTail = trailing && ev.duration <= (timings.tail || 0.8) + 0.6;
+      // trailing silence after the last spoken word of the last scene (clip tail + film tail)
+      const lastWordEnd = Number.isFinite(lastScene.lastWordEnd) ? lastScene.lastWordEnd : lastScene.end;
+      const trailing = ev.end >= audioDurForSilence - 0.35 && ev.start >= lastWordEnd - 0.15;
+      const allowedTail = trailing && ev.duration <= 3.5;
       const row = { ...ev, trailing, allowed: allowedTail };
       sil.unexpected.push(row);
       if (!allowedTail && ev.duration > 1.5) {

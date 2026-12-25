@@ -46,8 +46,12 @@ export async function renderStory({
     page.on("pageerror", (err) => pageErrors.push(String(err && err.stack ? err.stack : err)));
     page.on("console", (msg) => {
       const text = msg.text();
-      if (msg.type() === "error") consoleErrors.push(text);
-      else if (msg.type() === "warning" && /webgl|context|shader/i.test(text)) warnings.push(text);
+      const url = (msg.location() && msg.location().url) || "";
+      if (msg.type() === "error") {
+        // the browser's automatic favicon probe is not a page error
+        if (/\/favicon\.ico$/.test(url) && /404|Failed to load resource/i.test(text)) return;
+        consoleErrors.push(url ? `${text} @ ${url}` : text);
+      } else if (msg.type() === "warning" && /webgl|context|shader/i.test(text)) warnings.push(text);
     });
     page.on("crash", () => pageErrors.push("page crashed"));
 
