@@ -84,7 +84,7 @@ async def run_limited(coros, limit):
 
 
 async def main_async(args):
-    os.makedirs(args.out, exist_ok=True)
+    os.makedirs(os.path.join(args.out, "samples"), exist_ok=True)
     raw = await edge_tts.list_voices()
     with open(os.path.join(args.out, "all-voices.json"), "w", encoding="utf-8") as f:
         json.dump(raw, f, indent=2, ensure_ascii=False)
@@ -105,11 +105,16 @@ async def main_async(args):
             )
     english.sort(key=lambda x: x["shortName"])
 
+    # Candidate voices: every listed English voice plus the named candidates
+    # that edge-tts no longer lists (the service may still synthesize them).
+    listed_names = [e["shortName"] for e in english]
+    candidate_names = listed_names + [n for n in NAMED_CANDIDATES if n not in listed_names]
+    extra_candidates = [n for n in NAMED_CANDIDATES if n not in listed_names]
+
     samples = []
     reports = []
     tasks = []
-    for ev in english:
-        name = ev["shortName"]
+    for name in candidate_names:
         for rate in RATES:
             slug = rate.replace("+", "p").replace("-", "m").replace("%", "pct")
             out_mp3 = os.path.join(args.out, "samples", f"{name}__{slug}.mp3")
@@ -179,7 +184,10 @@ async def main_async(args):
             }
             for n in NAMED_CANDIDATES
         ],
+        "extraCandidatesAttempted": extra_candidates,
         "synthesizedVoices": ok_voices,
+        "synthesizedListedVoices": [v for v in ok_voices if v in listed_names],
+        "synthesizedOnlyCandidates": [v for v in ok_voices if v not in listed_names],
         "failedVoices": failed_voices,
         "defaults": defaults,
         "pitch": pitch,
