@@ -1312,14 +1312,18 @@ function sceneFrameBounds(sceneState, actorsX) {
   return { hasFall, center, fitDist: half / HALF_WIDTH_PER_DIST };
 }
 
-// Always-on camera float: the camera centre travels a small rounded loop in the plane facing
-// the actors (lateral x + vertical y) plus a slow depth breath, driven by GLOBAL film time so
-// it never stops and never resets at a cut. Because the second harmonic is weaker than the
-// first, the loop speed never falls to zero (min |v| = (0.86 - 0.14 * 2.1 / 1.25) * 1.25 * R
-// ~= 0.78 * 1.25 * R m/s), so consecutive frames always differ: a freezedetect pass (or a
-// viewer) never sees a still frame, in any shot, look or trailing hold. Amplitude R stays
-// inside the 19 % of the half-width the validator reserves for pointing arms (FRAME_SAFE).
+// Always-on camera float: a rounded loop driven by GLOBAL film time so it never stops and
+// never resets at a cut. The second harmonic is weaker than the first, so the loop speed
+// never falls to zero (min |v| = (0.86 - 0.14 * 2.1 / 1.25) * 1.25 ~= 0.98 of the peak).
+// IMPORTANT: the camera POSITION float alone is only parallax (objects at the look depth stay
+// put on screen), so the LOOK TARGET also sways with the same loop: the whole frame gently
+// pans and tilts (a real hand-held float). That is what keeps every frame different in every
+// shot, look and trailing hold (a freezedetect pass never sees a still frame).
+// The aim sway is FLOAT_AIM (6 % of the half-width = ~32 px at 1080 px wide, peak speed
+// ~1.3 px/frame) and stays well inside the 19 % of the half-width the validator reserves for
+// pointing arms (FRAME_SAFE).
 const FLOAT_W = 1.25; // rad/s -> one gentle loop about every 5 s
+const FLOAT_AIM = 0.06; // look-target sway as a fraction of the half-width at the look depth
 function cameraFloat(t, idx) {
   const a = t * FLOAT_W + idx * 1.7 + 0.6;
   const b = t * 2.1 + idx * 0.9 + 1.9;
@@ -1341,14 +1345,18 @@ function computeCamera(sceneState, timing, sceneDur, localT, p, t, actorsX) {
   const fall = frame.hasFall;
   const fit = (d) => (fall ? Math.max(d, frame.fitDist) : d);
   const fl = cameraFloat(t, idx);
+  // Aim sway in metres at the look depth for a camera at distance d (same px on screen in x and y).
+  const aimAt = (d) => FLOAT_AIM * HALF_WIDTH_PER_DIST * d;
   // Silent pause scene: a dedicated hold drift (continuous lateral pan + slow push-in) on top
   // of the camera float. It is gentle but never stops, so the hold can never look frozen.
   if (sceneState.def.pause) {
     const hk = clamp(p, 0, 1);
     const dir = idx % 2 === 0 ? 1 : -1;
+    const d = WIDE_DIST * distMul - 0.9 * hk;
+    const a = aimAt(d);
     return {
-      pos: { x: dir * (0.08 + 0.42 * hk) + fl.x * 0.26, y: WIDE_CAM_Y + 0.10 * Math.sin(hk * Math.PI) + fl.y * 0.20, z: WIDE_DIST * distMul - 0.9 * hk + fl.z * 0.26 },
-      look: { x: dir * 0.30 * hk, y: WIDE_LOOK_Y + 0.03 * hk, z: 0 },
+      pos: { x: dir * (0.08 + 0.42 * hk) + fl.x * a * 0.6, y: WIDE_CAM_Y + 0.10 * Math.sin(hk * Math.PI) + fl.y * a * 0.6, z: d + fl.z * 0.26 },
+      look: { x: dir * 0.30 * hk + fl.x * a * 1.6, y: WIDE_LOOK_Y + 0.03 * hk + fl.y * a * 1.6, z: 0 },
       fov: 34,
     };
   }
@@ -1356,38 +1364,47 @@ function computeCamera(sceneState, timing, sceneDur, localT, p, t, actorsX) {
   if (shot === "close" && !fall) {
     // tight portrait framing: actor fills ~65% of the frame height; slow push-in
     const cx = actorCenter * 0.85;
-    pos = { x: cx + fl.x * 0.17, y: lerp(1.62, 1.5, k) + fl.y * 0.13, z: lerp(6.45, 6.05, k) * distMul + fl.z * 0.24 };
-    look = { x: cx + 0.03 * Math.sin(t * 0.31 + idx), y: lerp(1.3, 1.38, k), z: 0 };
+    const d = lerp(6.45, 6.05, k) * distMul;
+    const a = aimAt(d);
+    pos = { x: cx + fl.x * a * 0.5, y: lerp(1.62, 1.5, k) + fl.y * a * 0.4, z: d + fl.z * 0.24 };
+    look = { x: cx + fl.x * a + 0.015 * Math.sin(t * 0.31 + idx), y: lerp(1.3, 1.38, k) + fl.y * a, z: 0 };
   } else if (shot === "orbit") {
     // camera arcs ~50 degrees around the stage centre while looking at the actor
     const R = fit(10.3) * distMul;
     const ang = lerp(-0.44, 0.44, k) + 0.04 * Math.sin(t * 0.35 + idx);
     const cx = fall ? frame.center : actorCenter * 0.25;
-    pos = { x: Math.sin(ang) * R + cx + fl.x * 0.24, y: WIDE_CAM_Y + 0.18 * Math.sin(k * Math.PI) + fl.y * 0.18, z: Math.cos(ang) * R + fl.z * 0.24 };
-    look = { x: cx + 0.03 * Math.sin(t * 0.31 + idx), y: WIDE_LOOK_Y + 0.02 * Math.sin(t * 0.31) + 0.06 * k, z: 0 };
+    const d = Math.cos(ang) * R;
+    const a = aimAt(Math.max(6, d));
+    pos = { x: Math.sin(ang) * R + cx + fl.x * a * 0.5, y: WIDE_CAM_Y + 0.18 * Math.sin(k * Math.PI) + fl.y * a * 0.4, z: d + fl.z * 0.24 };
+    look = { x: cx + fl.x * a + 0.015 * Math.sin(t * 0.31 + idx), y: WIDE_LOOK_Y + 0.06 * k + fl.y * a, z: 0 };
   } else if (shot === "follow") {
     // camera stays on the first actor and tracks its walk along x (a fall scene is
     // composed around the standing + fallen extents instead, so the topple stays in frame)
     if (fall) {
-      const d = fit(8.9) * distMul + fl.z * 0.22;
-      pos = { x: frame.center + fl.x * 0.22, y: lerp(WIDE_CAM_Y, PUSH_CAM_Y, 0.55) + fl.y * 0.16, z: d };
-      look = { x: frame.center + 0.03 * Math.sin(t * 0.31 + idx), y: lerp(WIDE_LOOK_Y, PUSH_LOOK_Y, 0.45), z: 0 };
+      const d = fit(8.9) * distMul;
+      const a = aimAt(d);
+      pos = { x: frame.center + fl.x * a * 0.5, y: lerp(WIDE_CAM_Y, PUSH_CAM_Y, 0.55) + fl.y * a * 0.4, z: d + fl.z * 0.22 };
+      look = { x: frame.center + fl.x * a + 0.015 * Math.sin(t * 0.31 + idx), y: lerp(WIDE_LOOK_Y, PUSH_LOOK_Y, 0.45) + fl.y * a, z: 0 };
     } else {
       const fx = actorsX.length ? actorsX[0] : 0;
-      pos = { x: fx * 0.94 + fl.x * 0.22, y: lerp(WIDE_CAM_Y, PUSH_CAM_Y, 0.55) + fl.y * 0.16, z: 8.9 * distMul + fl.z * 0.24 };
-      look = { x: fx * 0.97 + 0.03 * Math.sin(t * 0.31 + idx), y: lerp(WIDE_LOOK_Y, PUSH_LOOK_Y, 0.45), z: 0 };
+      const d = 8.9 * distMul;
+      const a = aimAt(d);
+      pos = { x: fx * 0.94 + fl.x * a * 0.5, y: lerp(WIDE_CAM_Y, PUSH_CAM_Y, 0.55) + fl.y * a * 0.4, z: d + fl.z * 0.24 };
+      look = { x: fx * 0.97 + fl.x * a + 0.015 * Math.sin(t * 0.31 + idx), y: lerp(WIDE_LOOK_Y, PUSH_LOOK_Y, 0.45) + fl.y * a, z: 0 };
     }
   } else if (shot === "push_in") {
-    const d = fit(lerp(WIDE_DIST, PUSH_IN_DIST, k)) * distMul + fl.z * 0.24;
+    const d = fit(lerp(WIDE_DIST, PUSH_IN_DIST, k)) * distMul;
+    const a = aimAt(d);
     const cx = fall ? frame.center : actorCenter * 0.55 * k;
-    pos = { x: cx + fl.x * 0.24, y: lerp(WIDE_CAM_Y, PUSH_CAM_Y, k) + fl.y * 0.18, z: d };
-    look = { x: cx + 0.03 * Math.sin(t * 0.31 + idx), y: lerp(WIDE_LOOK_Y, PUSH_LOOK_Y, k), z: 0 };
+    pos = { x: cx + fl.x * a * 0.5, y: lerp(WIDE_CAM_Y, PUSH_CAM_Y, k) + fl.y * a * 0.4, z: d + fl.z * 0.24 };
+    look = { x: cx + fl.x * a + 0.015 * Math.sin(t * 0.31 + idx), y: lerp(WIDE_LOOK_Y, PUSH_LOOK_Y, k) + fl.y * a, z: 0 };
   } else {
     // wide (and the safe fallback for a close shot that contains a fall)
-    const d = fit(WIDE_DIST) * distMul + fl.z * 0.30;
+    const d = fit(WIDE_DIST) * distMul;
+    const a = aimAt(d);
     const cx = fall ? frame.center : 0;
-    pos = { x: cx + fl.x * 0.32, y: WIDE_CAM_Y + fl.y * 0.22, z: d };
-    look = { x: cx + 0.03 * Math.sin(t * 0.31 + idx), y: WIDE_LOOK_Y, z: 0 };
+    pos = { x: cx + fl.x * a * 0.5, y: WIDE_CAM_Y + fl.y * a * 0.4, z: d + fl.z * 0.30 };
+    look = { x: cx + fl.x * a + 0.015 * Math.sin(t * 0.31 + idx), y: WIDE_LOOK_Y + fl.y * a, z: 0 };
   }
   return { pos, look, fov: 34 };
 }
