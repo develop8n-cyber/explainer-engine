@@ -104,7 +104,7 @@
           },
           "actions": {
             "type": "array",
-            "description": "A walk_to path must stay clear of props and other actors; a fall body (2.45 x actor size toward dir) must too. A walk_to or turn may not overlap the same actor's point (which holds from at to at + dur).",
+            "description": "A walk_to path must stay clear of props and other actors; a fall body (2.45 x actor size toward dir) must too. A walk_to or turn may not overlap the same actor's point (which holds from at to at + dur). A left/right point must not reach into another actor: other actors on that side need 0.9 x cast scale + their body radius + 0.05 of x-distance. A point (+ arm reach 0.9 side, 0.62 up/sky, x cast scale) must stay inside 81% of the shot's visible half-width.",
             "maxItems": 8,
             "items": {
               "type": "object",

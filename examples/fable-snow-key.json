@@ -139,7 +139,7 @@
       ],
       "actions": [
         { "actor": "hazel", "action": "appear", "at": 0.06, "dur": 0.22 },
-        { "actor": "hazel", "action": "point", "at": 0.4, "dur": 0.36, "dir": "left" },
+        { "actor": "hazel", "action": "point", "at": 0.4, "dur": 0.36, "dir": "sky" },
         { "actor": "red", "action": "jump", "at": 0.4, "dur": 0.24, "height": 0.3 },
         { "actor": "red", "action": "turn", "at": 0.72, "dur": 0.24, "to": "front" }
       ]

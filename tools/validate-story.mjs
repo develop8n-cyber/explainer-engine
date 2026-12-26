@@ -879,6 +879,20 @@ export function validateStory(input) {
             } else if (Math.abs(px) > limit + 1e-9) {
               add(`${sp}/actions/${k}`, `actor "${actorId}" at x=${px} cannot point ${action.dir} (${shotName} shot): the arm would leave the 9:16 frame. Keep the actor within x=-${r(limit)} to ${r(limit)} (or walk it closer first).`);
             }
+            // a side point must not spear a neighbouring actor: the arm spans `reach` toward dir,
+            // so any other actor standing on that side needs reach + its body radius + 0.05 clearance
+            if (side) {
+              const dirSign = action.dir === "right" ? 1 : -1;
+              for (const o of Array.isArray(scene.actors) ? scene.actors : []) {
+                if (!isObj(o) || o.id === actorId || !isNum(o.x)) continue;
+                const dx = (o.x - px) * dirSign;
+                if (dx <= 0) continue;
+                const need = reach + actorFoot(o.id) + 0.05;
+                if (dx < need - 1e-9) {
+                  add(`${sp}/actions/${k}`, `actor "${actorId}" pointing ${action.dir} would reach into actor "${o.id}": the arm spans ${r(reach)} and "${o.id}" stands only ${r(dx)} away on that side (needs ${r(need)}). Move "${o.id}" to the other side or farther away, or point up/sky instead.`);
+                }
+              }
+            }
           });
         }
         sceneTexts.push({ index: i, texts });

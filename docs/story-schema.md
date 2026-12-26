@@ -115,7 +115,10 @@ Local: `node tools/validate-story.mjs examples/fable-snow-key.json` (validation 
   follow 1.53 and tracked on the single actor); the remaining 19 % (~0.33 m) is the always-on camera
   float in `story-kit.js`, so the arm never touches the frame edge. At scale 1 the pointing limits
   `|x| <=` are: wide 0.659 side / 0.939 up, push_in 0.339 / 0.619, orbit 0.396 / 0.676, close
-  none side / 0.243 up; follow: cast scale <= 1.37
+  none side / 0.243 up; follow: cast scale <= 1.37. A side point (`left`/`right`) must also stay clear
+  of the other actors: every other actor on the pointing side needs `0.9 x cast scale + its body
+  radius + 0.05` of x-distance from the pointer (1.33 between two full-size actors), otherwise the
+  arm would pass through the neighbour (error: `pointing ... would reach into actor ...`)
 - props: `x` in -3..3, `z` in -3..1, `scale` in 0.4..1.8
 - overlap-safe spacing (x/z distance; mirrors `core/runtime/story-kit.js` footprints):
   - actor body radius = 0.38 x cast scale x kind factor (person 1.0, fox 1.0, owl 0.9, bird 0.74)
