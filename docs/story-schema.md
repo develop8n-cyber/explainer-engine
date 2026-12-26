@@ -87,8 +87,10 @@ Local: `node tools/validate-story.mjs examples/fable-snow-key.json` (validation 
   - `wide` — full stage, actor `|x| <= 1.2`, pointer limits 0.85 (side) / 1.05 (up/sky)
   - `push_in` — slow zoom toward the actors, `|x| <= 0.9`, pointer limits 0.6 / 0.8
   - `close` — tight portrait, at most 2 actors, every actor in the scene needs cast `scale <= 1.1`,
-    `|x| <= 0.4`, pointing only for small scales (limit 0.1 / 0.0 side / up)
-  - `orbit` — camera arcs around the stage centre, `|x| <= 0.85`, pointing only at small scale
+    `|x| <= 0.4`; no `fall`; left/right pointing only for cast `scale <= 0.95`, up/sky pointing
+    within `|x| <= 0.24` at scale 1
+  - `orbit` — camera arcs around the stage centre, `|x| <= 0.85`; pointing within `|x| <= 0.39`
+    (left/right) or `0.67` (up/sky) at scale 1
   - `follow` — camera tracks the single actor in the scene as it walks, `|x| <= 1.1`, exactly one actor
     (the camera is centred on it, so a second actor would leave the frame)
 - `facing`: `front`, `left`, `right`
@@ -109,8 +111,11 @@ Local: `node tools/validate-story.mjs examples/fable-snow-key.json` (validation 
 
 - actors: `x` in -1.2..1.2 (per shot, see above), `z` in -0.5..0.5
 - pointing: the actor plus the pointing arm reach (0.9 side, 0.62 up/sky, times cast scale) must stay
-  inside 94 % of the visible half-width of the shot (wide 1.925, push_in 1.53, close 1.066, orbit 1.6,
-  follow 1.53 and tracked on the first actor)
+  inside 81 % of the visible half-width of the shot (wide 1.925, push_in 1.53, close 1.066, orbit 1.6,
+  follow 1.53 and tracked on the single actor); the remaining 19 % (~0.33 m) is the always-on camera
+  float in `story-kit.js`, so the arm never touches the frame edge. At scale 1 the pointing limits
+  `|x| <=` are: wide 0.659 side / 0.939 up, push_in 0.339 / 0.619, orbit 0.396 / 0.676, close
+  none side / 0.243 up; follow: cast scale <= 1.37
 - props: `x` in -3..3, `z` in -3..1, `scale` in 0.4..1.8
 - overlap-safe spacing (x/z distance; mirrors `core/runtime/story-kit.js` footprints):
   - actor body radius = 0.38 x cast scale x kind factor (person 1.0, fox 1.0, owl 0.9, bird 0.74)

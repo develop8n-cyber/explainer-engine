@@ -98,6 +98,9 @@ export const SHOT_FRAMING = {
 };
 // World-unit reach of a pointing arm from the actor centre (at actor scale 1).
 export const POINT_REACH = { side: 0.9, up: 0.62 };
+// Fraction of the visible half-width a pointing pose may fill; the rest is reserved for the
+// always-on camera float in core/runtime/story-kit.js (so the arm never touches the frame edge).
+export const FRAME_SAFE = 0.81;
 // Overlap-safe spacing (mirrors core/runtime/story-kit.js geometry). Footprints are world
 // half-extents at scale 1: an actor's body radius; a prop's widest horizontal reach including
 // the small random yaw (±0.25 rad) the kit applies. Actors also use their kind's size factor.
@@ -860,7 +863,8 @@ export function validateStory(input) {
             const c = castMap.get(actorId);
             const sc = c && isNum(c.scale) ? c.scale : 1;
             const reach = (side ? POINT_REACH.side : POINT_REACH.up) * sc;
-            const frameLimit = shotFrame.halfWidth * 0.94;
+            // keep 19 % of the half-width free: the always-on camera float (<= 0.32 m) + look drift (0.03 m)
+            const frameLimit = shotFrame.halfWidth * FRAME_SAFE;
             if (shotFrame.tracksActor) {
               // the follow camera is centred on the first actor, so the arm reach alone decides
               if (activeFirstActor(scene) === actorId && reach > frameLimit) {

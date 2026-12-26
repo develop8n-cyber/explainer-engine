@@ -194,7 +194,19 @@ console.log("Stage C vocabulary");
     const s3 = clone(fable);
     s3.scenes[3].actions = [{ actor: "pip", action: "point", at: 0.2, dur: 0.2, dir: "right" }];
     s3.scenes[3].actors = [{ id: "pip", x: 0.2, z: 0, facing: "front" }];
-    expectErr("close shot point reach", s3, 'actor "pip" at x=0.2 cannot point right (close shot): the arm would leave the 9:16 frame. Keep the actor within x=-0.012 to 0.012 (or walk it closer first).');
+    expectErr("close shot point reach (side)", s3, 'actor "pip" cannot point right in a close shot at scale 1.1: the arm would leave the 9:16 frame. Lower the cast scale or use another shot.');
+
+    // close shot, manageable scale: pointing up fits near the centre, not at |x| > 0.305
+    const s3b = clone(fable);
+    s3b.cast.find((c) => c.id === "red").scale = 0.9;
+    s3b.scenes[3].actors = [{ id: "red", x: 0.3, z: -0.1, facing: "front" }];
+    s3b.scenes[3].actions = [{ actor: "red", action: "point", at: 0.2, dur: 0.2, dir: "up" }];
+    const s3bErrs = validateStory(s3b);
+    if (s3bErrs.length) console.error(text(s3bErrs));
+    check(s3bErrs.length === 0, "close shot: pointing up at x=0.3 with cast scale 0.9 is accepted");
+    const s3c = clone(s3b);
+    s3c.scenes[3].actors[0].x = 0.38;
+    expectErr("close shot point reach (limit)", s3c, 'actor "red" at x=0.38 cannot point up (close shot): the arm would leave the 9:16 frame. Keep the actor within x=-0.305 to 0.305 (or walk it closer first).');
   }
 
   // orbit + follow rules
@@ -257,7 +269,7 @@ console.log("Stage C vocabulary");
     expectErr("fall into prop", s4, '/scenes/1/actions/1: actor "red" would topple into prop "rock" at /scenes/1/props/2 (closest distance 0.60 from the fallen body, minimum 1.152). Move the prop out of the fall path or make the actor fall the other way.');
     const s5 = clone(fable);
     s5.scenes[5].actors[1].x = -0.1;
-    expectErr("actors too close", s5, '/scenes/5/actors/1: actor "hazel" is too close to actor "red" (distance 0.45, minimum 0.922). Move them farther apart.');
+    expectErr("actors too close", s5, '/scenes/5/actors/1: actor "hazel" is too close to actor "red" (distance 0.50, minimum 0.922). Move them farther apart.');
   }
 
   // a point holds until at + dur: no walk_to or turn may start while it is in progress,

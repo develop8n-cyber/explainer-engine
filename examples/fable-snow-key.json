@@ -125,8 +125,8 @@
       "speaker": "hazel",
       "narration": "Hazel the owl appears beside him with a twinkle. Red learns that even the proudest fox does well to ask for help.",
       "actors": [
-        { "id": "red", "x": -0.55, "z": 0, "facing": "right" },
-        { "id": "hazel", "x": 0.55, "z": 0, "facing": "left" }
+        { "id": "red", "x": -0.6, "z": 0, "facing": "right" },
+        { "id": "hazel", "x": 0.36, "z": 0, "facing": "left" }
       ],
       "props": [
         { "type": "lantern", "x": 0.0, "z": -0.75, "scale": 1.15 },

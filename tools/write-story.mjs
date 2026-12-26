@@ -38,11 +38,11 @@ const DEFAULT_RETRY_BASE_MS = Number(process.env.LLM_RETRY_BASE_MS || 600);
 const LLM_TIMEOUT_MS = Number(process.env.LLM_TIMEOUT_MS || 90000); // per HTTP request
 
 const SHOT_LIMITS = {
-  wide: "full stage: actor |x| <= 1.2; pointing arm fits when |x| <= 0.85 (left/right) or 1.05 (up/sky)",
-  push_in: "slow zoom: actor |x| <= 0.9; pointing arm fits when |x| <= 0.6 (left/right) or 0.8 (up/sky)",
-  close: "tight portrait: at most 2 actors, every actor needs cast scale <= 1.1, |x| <= 0.4; avoid pointing (needs |x| <= 0.1 side, 0.38 up); no fall action",
-  orbit: "camera arcs around the stage: |x| <= 0.85; pointing arm fits only when |x| <= 0.5 (side) or 0.6 (up)",
-  follow: "camera tracks the only actor in the scene as it walks: exactly 1 actor (no other actors), |x| <= 1.1 for the actor and for walk_to; pointing fits at any allowed scale",
+  wide: "full stage: actor |x| <= 1.2; pointing arm (0.9 side / 0.62 up, x cast scale) fits when |x| <= 0.65 (left/right) or 0.93 (up/sky)",
+  push_in: "slow zoom: actor |x| <= 0.9; pointing fits when |x| <= 0.33 (left/right) or 0.61 (up/sky) - keep an actor that points in a push_in near the centre",
+  close: "tight portrait: at most 2 actors, every actor needs cast scale <= 1.1, |x| <= 0.4; pointing left/right does not fit (needs cast scale <= 0.95); pointing up/sky fits near the centre (|x| <= 0.24 at scale 1); no fall action",
+  orbit: "camera arcs around the stage: |x| <= 0.85; pointing fits when |x| <= 0.39 (side) or 0.67 (up/sky)",
+  follow: "camera tracks the only actor in the scene as it walks: exactly 1 actor (no other actors), |x| <= 1.1 for the actor and for walk_to; pointing fits for cast scale <= 1.37",
 };
 
 const KIND_MEANINGS = {
