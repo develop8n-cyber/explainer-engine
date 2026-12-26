@@ -198,7 +198,8 @@ function synthesizeScene(py, narration, voice, rate, ttsDir, i) {
       "core/audio/tts_align.py",
       "--text", narration,
       "--voice", voice,
-      "--rate", rate,
+      // "--rate=value" (not two args): argparse would read a negative rate such as "-5%" as an option
+      `--rate=${rate}`,
       "--lang", "en",
       "--out-wav", wavRel,
       "--out-json", jsonRel,
