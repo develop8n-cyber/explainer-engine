@@ -863,7 +863,7 @@ export function validateStory(input) {
             const c = castMap.get(actorId);
             const sc = c && isNum(c.scale) ? c.scale : 1;
             const reach = (side ? POINT_REACH.side : POINT_REACH.up) * sc;
-            // keep 19 % of the half-width free: the always-on camera float (<= 0.32 m) + look drift (0.03 m)
+            // keep 19 % of the half-width free: the always-on camera float (9 % aim sway) + look drift (~1 %)
             const frameLimit = shotFrame.halfWidth * FRAME_SAFE;
             if (shotFrame.tracksActor) {
               // the follow camera is centred on the first actor, so the arm reach alone decides

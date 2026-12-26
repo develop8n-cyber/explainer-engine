@@ -1307,29 +1307,33 @@ function sceneFrameBounds(sceneState, actorsX) {
   });
   if (!Number.isFinite(minX)) return { hasFall: false, center: 0, fitDist: 0 };
   const center = (minX + maxX) / 2;
-  // 0.36 m covers the always-on camera float (<= 0.32 m) + look drift (0.03 m) at every distance
-  const half = (maxX - minX) / 2 + 0.36;
+  // 0.42 m covers the always-on camera float (FLOAT_AIM x half-width <= 0.39 m) + look drift (0.02 m)
+  const half = (maxX - minX) / 2 + 0.42;
   return { hasFall, center, fitDist: half / HALF_WIDTH_PER_DIST };
 }
 
-// Always-on camera float: a rounded loop driven by GLOBAL film time so it never stops and
-// never resets at a cut. The second harmonic is weaker than the first, so the loop speed
-// never falls to zero (min |v| = (0.86 - 0.14 * 2.1 / 1.25) * 1.25 ~= 0.98 of the peak).
+// Always-on camera float: a circular loop driven by GLOBAL film time so it never stops and
+// never resets at a cut. It is a circle (equal x/y harmonics in quadrature) rather than a
+// two-harmonic Lissajous on purpose: the loop speed is constant, so there is no slow phase
+// where the frame nearly stops. (A 0.86/0.14 two-harmonic loop dropped to 57 % of its peak
+// speed; in the dark low-contrast forest-night wide shot that left a 0.5 s window where the
+// frame changed by less than the freezedetect threshold in a real generated riddle.)
 // IMPORTANT: the camera POSITION float alone is only parallax (objects at the look depth stay
 // put on screen), so the LOOK TARGET also sways with the same loop: the whole frame gently
 // pans and tilts (a real hand-held float). That is what keeps every frame different in every
 // shot, look and trailing hold (a freezedetect pass never sees a still frame).
-// The aim sway is FLOAT_AIM (6 % of the half-width = ~32 px at 1080 px wide, peak speed
-// ~1.3 px/frame) and stays well inside the 19 % of the half-width the validator reserves for
-// pointing arms (FRAME_SAFE).
-const FLOAT_W = 1.25; // rad/s -> one gentle loop about every 5 s
-const FLOAT_AIM = 0.06; // look-target sway as a fraction of the half-width at the look depth
+// The aim sway is FLOAT_AIM (9 % of the half-width = ~49 px at 1080 px wide, constant speed
+// ~2.4 px/frame) and stays inside the 19 % of the half-width the validator reserves for
+// pointing arms (FRAME_SAFE); ~49 px of sway in 0.5 s is ~1.3 gray levels of MAFD even in the
+// darkest wide hold (freezedetect threshold is 0.765 levels at n=0.003).
+const FLOAT_W = 1.5; // rad/s -> one gentle loop about every 4.2 s
+const FLOAT_AIM = 0.09; // look-target sway as a fraction of the half-width at the look depth
 function cameraFloat(t, idx) {
   const a = t * FLOAT_W + idx * 1.7 + 0.6;
   const b = t * 2.1 + idx * 0.9 + 1.9;
   return {
-    x: 0.86 * Math.cos(a) + 0.14 * Math.cos(b),
-    y: 0.86 * Math.sin(a) + 0.14 * Math.sin(b),
+    x: Math.cos(a),
+    y: Math.sin(a),
     z: 0.80 * Math.cos(a + 1.1) + 0.20 * Math.sin(b + 0.5),
   };
 }

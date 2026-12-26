@@ -112,8 +112,9 @@ Local: `node tools/validate-story.mjs examples/fable-snow-key.json` (validation 
 - actors: `x` in -1.2..1.2 (per shot, see above), `z` in -0.5..0.5
 - pointing: the actor plus the pointing arm reach (0.9 side, 0.62 up/sky, times cast scale) must stay
   inside 81 % of the visible half-width of the shot (wide 1.925, push_in 1.53, close 1.066, orbit 1.6,
-  follow 1.53 and tracked on the single actor); the remaining 19 % (~0.33 m) is the always-on camera
-  float in `story-kit.js`, so the arm never touches the frame edge. At scale 1 the pointing limits
+  follow 1.53 and tracked on the single actor); the remaining 19 % (~0.33 m) is kept for the
+  always-on camera float in `story-kit.js` (a 9 % look-target sway plus a small drift), so the arm
+  never touches the frame edge. At scale 1 the pointing limits
   `|x| <=` are: wide 0.659 side / 0.939 up, push_in 0.339 / 0.619, orbit 0.396 / 0.676, close
   none side / 0.243 up; follow: cast scale <= 1.37. A side point (`left`/`right`) must also stay clear
   of the other actors: every other actor on the pointing side needs `0.9 x cast scale + its body
