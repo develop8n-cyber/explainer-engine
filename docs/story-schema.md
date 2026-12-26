@@ -118,7 +118,10 @@ Local: `node tools/validate-story.mjs examples/fable-snow-key.json` (validation 
   none side / 0.243 up; follow: cast scale <= 1.37. A side point (`left`/`right`) must also stay clear
   of the other actors: every other actor on the pointing side needs `0.9 x cast scale + its body
   radius + 0.05` of x-distance from the pointer (1.33 between two full-size actors), otherwise the
-  arm would pass through the neighbour (error: `pointing ... would reach into actor ...`)
+  arm would pass through the neighbour (error: `pointing ... would reach into actor ...`). An `up`/`sky`
+  point by an actor in profile (facing left/right) leans ~0.45 x cast scale up-forward toward its
+  facing direction, so it can land on a neighbour standing right in front of it: turn the pointer to
+  `front` first (the turn must end at or before the point's `at`) or keep the two farther apart.
 - props: `x` in -3..3, `z` in -3..1, `scale` in 0.4..1.8
 - overlap-safe spacing (x/z distance; mirrors `core/runtime/story-kit.js` footprints):
   - actor body radius = 0.38 x cast scale x kind factor (person 1.0, fox 1.0, owl 0.9, bird 0.74)

@@ -293,7 +293,7 @@ STORY RULES AND LIMITS (all enforced by the validator)
 - A character can only be shown walking to a place in the scene. If an actor should start somewhere else, set its actors[].x.
 - Framing per shot (actor |x| must stay as close to the centre as the shot needs):
 ${lines(SHOT_LIMITS)}
-- Pointing left/right must never reach into another actor: the arm spans 0.9 x cast scale toward dir, so every other actor on that side of the pointer must stand at least (0.9 x cast scale + that actor's body radius + 0.05) farther in x (a full-size actor needs 1.33 from the pointer, a bird 0.9). When two actors face each other, have them point up/sky or away, keep them 1.33+ apart before a point, or drop the point. Pointing up/sky never conflicts.
+- Pointing left/right must never reach into another actor: the arm spans 0.9 x cast scale toward dir, so every other actor on that side of the pointer must stand at least (0.9 x cast scale + that actor's body radius + 0.05) farther in x (a full-size actor needs 1.33 from the pointer, a bird 0.9). When two actors face each other, have them point up/sky or away, keep them 1.33+ apart before a point, or drop the point. Pointing up/sky never reaches sideways into an actor's body, BUT in profile (an actor facing left/right) an up/sky point leans its arm ~0.45 x cast scale up-forward toward the facing direction, so it can poke a neighbour standing in front of it: when two actors are within ~1.5 of each other in x, have the pointer turn to front first (a turn action that ends at or before the point's "at") and then point up/sky, or keep them farther apart.
 - Scenes with "close", "follow" or "turn/fall/vanish/grow" give the film variety; use each shot only where it helps the beat.
 
 KINDS (enum) AND MEANING

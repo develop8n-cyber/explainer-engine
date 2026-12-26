@@ -268,8 +268,9 @@ console.log("Stage C vocabulary");
     s4.scenes[1].props[2].z = -0.6; // rock lies in the path of the leftward fall
     expectErr("fall into prop", s4, '/scenes/1/actions/1: actor "red" would topple into prop "rock" at /scenes/1/props/2 (closest distance 0.60 from the fallen body, minimum 1.152). Move the prop out of the fall path or make the actor fall the other way.');
     const s4b = clone(fable);
-    s4b.scenes[5].actions[1].dir = "left"; // hazel (0.36) points left at red (-0.6), 0.96 away
-    expectErr("point into actor", s4b, '/scenes/5/actions/1: actor "hazel" pointing left would reach into actor "red": the arm spans 0.9 and "red" stands only 0.96 away on that side (needs 1.33). Move "red" to the other side or farther away, or point up/sky instead.');
+    const pi = s4b.scenes[5].actions.findIndex((a) => a.action === "point");
+    s4b.scenes[5].actions[pi].dir = "left"; // hazel (0.36) points left at red (-0.6), 0.96 away
+    expectErr("point into actor", s4b, `/scenes/5/actions/${pi}: actor "hazel" pointing left would reach into actor "red": the arm spans 0.9 and "red" stands only 0.96 away on that side (needs 1.33). Move "red" to the other side or farther away, or point up/sky instead.`);
     const s5 = clone(fable);
     s5.scenes[5].actors[1].x = -0.1;
     expectErr("actors too close", s5, '/scenes/5/actors/1: actor "hazel" is too close to actor "red" (distance 0.50, minimum 0.922). Move them farther apart.');

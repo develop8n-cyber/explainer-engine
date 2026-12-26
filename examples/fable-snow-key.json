@@ -17,7 +17,7 @@
       "speaker": "red",
       "narration": "Red the fox finds a wooden chest under the tall pines, but the lid will not move.",
       "actors": [
-        { "id": "red", "x": -1.05, "z": 0, "facing": "right" }
+        { "id": "red", "x": -0.9, "z": 0, "facing": "right" }
       ],
       "props": [
         { "type": "tree", "x": -2.55, "z": -2.9, "scale": 1.05 },
@@ -27,7 +27,7 @@
         { "type": "lantern", "x": -2.3, "z": -1.0, "scale": 1.0 }
       ],
       "actions": [
-        { "actor": "red", "action": "walk_to", "at": 0.08, "dur": 0.55, "x": -0.45 },
+        { "actor": "red", "action": "walk_to", "at": 0.08, "dur": 0.55, "x": -0.4 },
         { "actor": "red", "action": "point", "at": 0.68, "dur": 0.28, "dir": "right" }
       ]
     },
@@ -139,9 +139,10 @@
       ],
       "actions": [
         { "actor": "hazel", "action": "appear", "at": 0.06, "dur": 0.22 },
-        { "actor": "hazel", "action": "point", "at": 0.4, "dur": 0.36, "dir": "sky" },
-        { "actor": "red", "action": "jump", "at": 0.4, "dur": 0.24, "height": 0.3 },
-        { "actor": "red", "action": "turn", "at": 0.72, "dur": 0.24, "to": "front" }
+        { "actor": "hazel", "action": "turn", "at": 0.3, "dur": 0.12, "to": "front" },
+        { "actor": "hazel", "action": "point", "at": 0.44, "dur": 0.34, "dir": "sky" },
+        { "actor": "red", "action": "jump", "at": 0.44, "dur": 0.24, "height": 0.3 },
+        { "actor": "red", "action": "turn", "at": 0.74, "dur": 0.24, "to": "front" }
       ]
     }
   ]
