@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://explainer-engine.local/story3d/schema.json",
   "title": "Story3D story",
-  "description": "JSON script for templates/story3d (9:16, 1080x1920, 30 fps). tools/validate-story.mjs enforces the extra semantic rules (references, spacing, framing, forbid-list, answer secrecy, word budget). Stage B vocabulary only.",
+  "description": "JSON script for templates/story3d (9:16, 1080x1920, 30 fps). tools/validate-story.mjs enforces the extra semantic rules (references, spacing, per-shot framing, forbid-list, answer secrecy, word budget). Stage C vocabulary.",
   "type": "object",
   "additionalProperties": false,
   "required": ["version", "format", "title", "voice", "cast", "scenes"],
@@ -10,7 +10,7 @@
     "version": { "const": 1 },
     "format": { "enum": ["riddle", "fable"] },
     "title": { "type": "string", "minLength": 1, "maxLength": 80 },
-    "answer": { "type": "string", "minLength": 1, "maxLength": 40, "description": "Required for riddles. Must not appear in the title or in any scene before the reveal." },
+    "answer": { "type": "string", "minLength": 1, "maxLength": 40, "description": "Required for riddles. Must not appear in the title or in any scene before the reveal; the reveal banner must contain the answer word." },
     "voice": {
       "type": "string",
       "enum": [
@@ -45,10 +45,10 @@
         "required": ["id", "kind"],
         "properties": {
           "id": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,23}$" },
-          "kind": { "enum": ["person"] },
+          "kind": { "enum": ["person", "fox", "owl", "bird"], "description": "person, fox, owl, bird. Bird is drawn at 0.74x of the cast scale, owl at 0.9x." },
           "color": { "enum": ["red", "orange", "gold", "yellow", "green", "teal", "blue", "purple", "pink", "brown", "grey", "white", "black"] },
-          "scale": { "type": "number", "minimum": 0.45, "maximum": 1.4 },
-          "voice": { "type": "string", "description": "Optional voice for this character; used when a scene sets speaker to this id." },
+          "scale": { "type": "number", "minimum": 0.45, "maximum": 1.4, "description": "1.0 is standard; a close-up scene needs every actor at 1.1 or less." },
+          "voice": { "type": "string", "description": "Optional voice for this character; used when a scene sets speaker to this id.", "enum": ["en-AU-NatashaNeural", "en-AU-WilliamMultilingualNeural", "en-CA-ClaraNeural", "en-CA-LiamNeural", "en-GB-HollieNeural", "en-GB-MaisieNeural", "en-GB-OliverNeural", "en-GB-RyanNeural", "en-GB-SoniaNeural", "en-GB-ThomasNeural", "en-HK-SamNeural", "en-HK-YanNeural", "en-IE-ConnorNeural", "en-IE-EmilyNeural", "en-IN-NeerjaExpressiveNeural", "en-IN-NeerjaNeural", "en-IN-PrabhatNeural", "en-KE-AsiliaNeural", "en-KE-ChilembaNeural", "en-NG-AbeoNeural", "en-NG-EzinneNeural", "en-NZ-MitchellNeural", "en-NZ-MollyNeural", "en-PH-JamesNeural", "en-PH-RosaNeural", "en-SG-LunaNeural", "en-SG-WayneNeural", "en-TZ-ElimuNeural", "en-TZ-ImaniNeural", "en-US-AnaNeural", "en-US-AndrewMultilingualNeural", "en-US-AndrewNeural", "en-US-AriaNeural", "en-US-AvaMultilingualNeural", "en-US-AvaNeural", "en-US-BrianMultilingualNeural", "en-US-BrianNeural", "en-US-ChristopherNeural", "en-US-EmmaMultilingualNeural", "en-US-EmmaNeural", "en-US-EricNeural", "en-US-GuyNeural", "en-US-JennyNeural", "en-US-MichelleNeural", "en-US-RogerNeural", "en-US-SteffanNeural", "en-ZA-LeahNeural", "en-ZA-LukeNeural"] },
           "rate": { "enum": ["-10%", "-5%", "+0%", "+5%", "+10%"] }
         }
       }
@@ -63,11 +63,11 @@
         "required": ["title", "look", "shot", "actors"],
         "properties": {
           "title": { "type": "string", "minLength": 1, "maxLength": 40 },
-          "look": { "enum": ["meadow-day"] },
-          "shot": { "enum": ["wide", "push_in"] },
+          "look": { "enum": ["meadow-day", "forest-night", "snow-dawn"] },
+          "shot": { "enum": ["wide", "push_in", "close", "orbit", "follow"], "description": "wide = full stage; push_in = slow zoom; close = tight portrait (max 2 actors, cast scale <= 1.1, |x| <= 0.4, no fall); orbit = camera arcs around the stage (|x| <= 0.85); follow = camera tracks the single actor in the scene (|x| <= 1.1, exactly 1 actor, no fall in close)." },
           "narration": { "type": "string", "minLength": 1, "description": "Plain ASCII English, 4-45 words. Required unless pause is set." },
           "pause": { "type": "number", "minimum": 2, "maximum": 10, "description": "Silent hold in seconds. No narration and no scripted actions." },
-          "reveal": { "type": "string", "minLength": 1, "maxLength": 40, "description": "Large on-screen text in the final spoken scene." },
+          "reveal": { "type": "string", "minLength": 1, "maxLength": 40, "description": "Large on-screen text in the final spoken scene. Riddles: must contain the answer word." },
           "voice": { "enum": ["en-AU-NatashaNeural", "en-AU-WilliamMultilingualNeural", "en-CA-ClaraNeural", "en-CA-LiamNeural", "en-GB-HollieNeural", "en-GB-MaisieNeural", "en-GB-OliverNeural", "en-GB-RyanNeural", "en-GB-SoniaNeural", "en-GB-ThomasNeural", "en-HK-SamNeural", "en-HK-YanNeural", "en-IE-ConnorNeural", "en-IE-EmilyNeural", "en-IN-NeerjaExpressiveNeural", "en-IN-NeerjaNeural", "en-IN-PrabhatNeural", "en-KE-AsiliaNeural", "en-KE-ChilembaNeural", "en-NG-AbeoNeural", "en-NG-EzinneNeural", "en-NZ-MitchellNeural", "en-NZ-MollyNeural", "en-PH-JamesNeural", "en-PH-RosaNeural", "en-SG-LunaNeural", "en-SG-WayneNeural", "en-TZ-ElimuNeural", "en-TZ-ImaniNeural", "en-US-AnaNeural", "en-US-AndrewMultilingualNeural", "en-US-AndrewNeural", "en-US-AriaNeural", "en-US-AvaMultilingualNeural", "en-US-AvaNeural", "en-US-BrianMultilingualNeural", "en-US-BrianNeural", "en-US-ChristopherNeural", "en-US-EmmaMultilingualNeural", "en-US-EmmaNeural", "en-US-EricNeural", "en-US-GuyNeural", "en-US-JennyNeural", "en-US-MichelleNeural", "en-US-RogerNeural", "en-US-SteffanNeural", "en-ZA-LeahNeural", "en-ZA-LukeNeural"] },
           "rate": { "enum": ["-10%", "-5%", "+0%", "+5%", "+10%"] },
           "speaker": { "type": "string", "description": "Cast id whose voice/rate are used when scene voice/rate are absent." },
@@ -81,7 +81,7 @@
               "required": ["id", "x"],
               "properties": {
                 "id": { "type": "string" },
-                "x": { "type": "number", "minimum": -1.2, "maximum": 1.2 },
+                "x": { "type": "number", "minimum": -1.2, "maximum": 1.2, "description": "Per-shot limit: wide 1.2, push_in 0.9, close 0.4, orbit 0.85, follow 1.1. Actors must be bodyA + bodyB + 0.2 apart (body = 0.38 x cast scale x kind factor; 0.96 for two full-size actors)." },
                 "z": { "type": "number", "minimum": -0.5, "maximum": 0.5 },
                 "facing": { "enum": ["front", "left", "right"] }
               }
@@ -95,15 +95,16 @@
               "additionalProperties": false,
               "required": ["type", "x", "z"],
               "properties": {
-                "type": { "enum": ["tree", "bush", "rock", "sign", "field"] },
+                "type": { "enum": ["tree", "bush", "rock", "sign", "field", "chest", "key", "lantern", "door", "hat"] },
                 "x": { "type": "number", "minimum": -3, "maximum": 3 },
                 "z": { "type": "number", "minimum": -3, "maximum": 1 },
-                "scale": { "type": "number", "minimum": 0.4, "maximum": 1.8 }
+                "scale": { "type": "number", "minimum": 0.4, "maximum": 1.8, "description": "Keep props overlap-safe: prop radius = tree 0.8, bush 0.75, rock 0.78, sign 0.5, chest 0.5, key 0.2, lantern 0.25, door 0.63, hat 0.56 (x scale). A non-field prop needs body + radius + 0.1 clearance from every actor and radiusA + radiusB + 0.04 from other props; field is flat and exempt." }
               }
             }
           },
           "actions": {
             "type": "array",
+            "description": "A walk_to path must stay clear of props and other actors; a fall body (2.45 x actor size toward dir) must too. A walk_to or turn may not overlap the same actor's point (which holds from at to at + dur).",
             "maxItems": 8,
             "items": {
               "type": "object",
@@ -111,12 +112,14 @@
               "required": ["actor", "action"],
               "properties": {
                 "actor": { "type": "string", "description": "Must be placed in this scene's actors[]." },
-                "action": { "enum": ["walk_to", "point", "jump", "appear"] },
+                "action": { "enum": ["walk_to", "point", "jump", "appear", "turn", "fall", "vanish", "grow"] },
                 "at": { "type": "number", "minimum": 0, "maximum": 0.95 },
                 "dur": { "type": "number", "minimum": 0.05, "maximum": 0.95 },
-                "x": { "type": "number", "minimum": -1.2, "maximum": 1.2, "description": "walk_to destination." },
+                "x": { "type": "number", "minimum": -1.2, "maximum": 1.2, "description": "walk_to destination (obey the shot limit: push_in 0.9, close 0.4, orbit 0.85, follow 1.1)." },
                 "height": { "type": "number", "minimum": 0.2, "maximum": 1.2, "description": "jump height in world units." },
-                "dir": { "enum": ["left", "right", "up", "sky"], "description": "point direction." }
+                "dir": { "enum": ["left", "right", "up", "sky"], "description": "point direction (left | right | up | sky); fall uses left | right." },
+                "to": { "enum": ["front", "left", "right"], "description": "turn: the facing to end on." },
+                "scale": { "type": "number", "minimum": 1.1, "maximum": 2.2, "description": "grow: final size multiplier relative to the actor's normal size." }
               }
             }
           }

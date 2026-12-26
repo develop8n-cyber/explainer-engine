@@ -37,12 +37,12 @@ export const VOICES = [
 
 export const DEFAULTS = { riddle: "en-GB-RyanNeural", fable: "en-US-GuyNeural" };
 export const FORMATS = ["riddle", "fable"];
-export const KINDS = ["person"];
+export const KINDS = ["person", "fox", "owl", "bird"];
 export const COLORS = ["red", "orange", "gold", "yellow", "green", "teal", "blue", "purple", "pink", "brown", "grey", "white", "black"];
-export const LOOKS = ["meadow-day"];
-export const SHOTS = ["wide", "push_in"];
-export const ACTIONS = ["walk_to", "point", "jump", "appear"];
-export const PROPS = ["tree", "bush", "rock", "sign", "field"];
+export const LOOKS = ["meadow-day", "forest-night", "snow-dawn"];
+export const SHOTS = ["wide", "push_in", "close", "orbit", "follow"];
+export const ACTIONS = ["walk_to", "point", "jump", "appear", "turn", "fall", "vanish", "grow"];
+export const PROPS = ["tree", "bush", "rock", "sign", "field", "chest", "key", "lantern", "door", "hat"];
 export const POINT_DIRS = ["left", "right", "up", "sky"];
 export const FACINGS = ["front", "left", "right"];
 export const TURN_TO = ["left", "right", "front"];
@@ -83,7 +83,40 @@ export const LIMITS = {
   actorScaleMax: 1.4,
   propScaleMin: 0.4,
   propScaleMax: 1.8,
-  minPropActorGap: 0.45,
+};
+
+// Per-shot 9:16 framing (mirrors computeCamera in core/runtime/story-kit.js):
+// halfWidth = half of the visible world width at the actor plane (fov 34, 9:16).
+export const SHOT_FRAMING = {
+  wide: { actorXAbs: 1.2, halfWidth: 1.925 },
+  push_in: { actorXAbs: 0.9, halfWidth: 1.53 },
+  // close-up: pointing limits are nearly zero, and a full-body "fall" does not fit (rejected)
+  close: { actorXAbs: 0.4, halfWidth: 1.066, maxScale: 1.1, maxActors: 2 },
+  orbit: { actorXAbs: 0.85, halfWidth: 1.6 },
+  // follow: the camera is centred on the first actor, so only one actor fits in the frame
+  follow: { actorXAbs: 1.1, halfWidth: 1.53, tracksActor: true, maxActors: 1 },
+};
+// World-unit reach of a pointing arm from the actor centre (at actor scale 1).
+export const POINT_REACH = { side: 0.9, up: 0.62 };
+// Overlap-safe spacing (mirrors core/runtime/story-kit.js geometry). Footprints are world
+// half-extents at scale 1: an actor's body radius; a prop's widest horizontal reach including
+// the small random yaw (±0.25 rad) the kit applies. Actors also use their kind's size factor.
+export const KIND_SCALE = { person: 1.0, fox: 1.0, owl: 0.9, bird: 0.74 };
+export const ACTOR_FOOTPRINT = 0.38;
+export const PROP_FOOTPRINT = {
+  tree: 0.8, bush: 0.75, rock: 0.78, sign: 0.5, field: 0, chest: 0.5, key: 0.2, lantern: 0.25, door: 0.63, hat: 0.56,
+};
+export const ACTOR_GAP_MARGIN = 0.2;
+export const SPACING_MARGIN = 0.1;
+export const PROP_PROP_MARGIN = 0.04;
+// A toppled actor lies from its root out to ~2.45x its size, with a body radius of ~0.45x.
+export const FALL_REACH_WORLD = 2.45;
+export const FALL_BODY_RADIUS = 0.45;
+const framingFor = (shot) => SHOT_FRAMING[SHOTS.includes(shot) ? shot : "wide"];
+const shotLabel = (shot) => (shot === "orbit" ? "an orbit shot" : `a ${shot} shot`);
+const activeFirstActor = (scene) => {
+  const a0 = Array.isArray(scene.actors) ? scene.actors.find(isObj) : null;
+  return a0 && typeof a0.id === "string" ? a0.id : null;
 };
 
 // Forbid-list: violence, adult content, profanity, real people/brands, religion/politics.
@@ -241,7 +274,7 @@ function validateId(value, ptr, add, what) {
 export function validateStory(input) {
   const errors = [];
   const add = (pointer, message) => errors.push({ pointer, message });
-  const ctx = { format: "riddle", answer: null, allowedActions: ACTIONS };
+  const ctx = { format: "riddle", answer: null, answerCore: null, allowedActions: ACTIONS };
 
   if (!isObj(input)) {
     add("/", `the story file must be a JSON object with "version", "format", "title", "voice", "cast" and "scenes" (got ${typeName(input)}).`);
@@ -289,7 +322,11 @@ export function validateStory(input) {
       if (a.length > LIMITS.answerMax) add("/answer", `must be at most ${LIMITS.answerMax} characters (got ${a.length}).`);
       checkPlainText(a, "/answer", add);
       checkForbiddenContent(a, "/answer", add);
-      if (a.trim()) ctx.answer = a.trim().toLowerCase();
+      if (a.trim()) {
+        ctx.answer = a.trim().toLowerCase();
+        // the word(s) that actually give the answer away ("a shadow" -> "shadow")
+        ctx.answerCore = ctx.answer.replace(/^(a|an|the)\s+/, "") || ctx.answer;
+      }
     }
   }
 
@@ -342,11 +379,26 @@ export function validateStory(input) {
         }
         if ("voice" in member) validateVoiceField(member.voice, `${cp}/voice`, add);
         if ("rate" in member) validateRateField(member.rate, `${cp}/rate`, add);
-        if (idOk && !castMap.has(member.id)) castMap.set(member.id, { kind: member.kind, ptr: cp, index: j, voice: member.voice, rate: member.rate });
+        if (idOk && !castMap.has(member.id)) castMap.set(member.id, { kind: member.kind, ptr: cp, index: j, voice: member.voice, rate: member.rate, scale: isNum(member.scale) ? member.scale : 1 });
       });
     }
   }
   const castIds = () => [...castMap.keys()].map((s) => `"${s}"`).join(", ") || "(none)";
+  // Body radius of a cast member as rendered (cast scale x kind size factor).
+  const actorFoot = (id) => {
+    const c = castMap.get(id);
+    const sc = c && isNum(c.scale) ? c.scale : 1;
+    const ks = c && KINDS.includes(c.kind) ? KIND_SCALE[c.kind] : 1;
+    return ACTOR_FOOTPRINT * sc * ks;
+  };
+  const propFoot = (type, scale) => (typeof type === "string" ? (PROP_FOOTPRINT[type] ?? 0.3) : 0.3) * (isNum(scale) ? scale : 1);
+  // Shortest distance from point (px,pz) to the segment (x1,z1)-(x2,z2).
+  const segDist = (px, pz, x1, z1, x2, z2) => {
+    const dx = x2 - x1, dz = z2 - z1;
+    const len2 = dx * dx + dz * dz;
+    const u = len2 > 1e-12 ? Math.max(0, Math.min(1, ((px - x1) * dx + (pz - z1) * dz) / len2)) : 0;
+    return Math.hypot(px - (x1 + u * dx), pz - (z1 + u * dz));
+  };
 
   // ----- scenes -----
   let totalSpokenWords = 0;
@@ -517,20 +569,38 @@ export function validateStory(input) {
               if (!isObj(A) || !isObj(B) || !isNum(A.x) || !isNum(B.x)) continue;
               const az = isNum(A.z) ? A.z : 0, bz = isNum(B.z) ? B.z : 0;
               const d = Math.hypot(A.x - B.x, az - bz);
-              if (d < 0.55) add(`${sp}/actors/${b}`, `actor "${B.id}" is too close to actor "${A.id}" (distance ${d.toFixed(2)}, minimum 0.55). Move them farther apart.`);
+              const need = r(actorFoot(A.id) + actorFoot(B.id) + ACTOR_GAP_MARGIN);
+              if (d < need - 1e-9) add(`${sp}/actors/${b}`, `actor "${B.id}" is too close to actor "${A.id}" (distance ${d.toFixed(2)}, minimum ${need}). Move them farther apart.`);
             }
           }
         }
-        if (scene.shot === "push_in" && actors) {
+        const shotName = SHOTS.includes(scene.shot) ? scene.shot : "wide";
+        const shotFrame = framingFor(shotName);
+        if (actors) {
           actors.forEach((actor, j) => {
-            if (isObj(actor) && isNum(actor.x) && Math.abs(actor.x) > LIMITS.pushInXAbs) {
-              add(`${sp}/actors/${j}/x`, `a push_in scene is zoomed in: actor "${actor.id}" at x=${actor.x} would leave the 9:16 frame. Keep actor x between -${LIMITS.pushInXAbs} and ${LIMITS.pushInXAbs} in push_in scenes.`);
+            if (isObj(actor) && isNum(actor.x) && Math.abs(actor.x) > shotFrame.actorXAbs) {
+              add(`${sp}/actors/${j}/x`, shotName === "push_in"
+                ? `a push_in scene is zoomed in: actor "${actor.id}" at x=${actor.x} would leave the 9:16 frame. Keep actor x between -${shotFrame.actorXAbs} and ${shotFrame.actorXAbs} in push_in scenes.`
+                : `${shotLabel(shotName)} frames the stage tightly: actor "${actor.id}" at x=${actor.x} would leave the 9:16 frame. Keep actor x between -${shotFrame.actorXAbs} and ${shotFrame.actorXAbs} in ${shotName} scenes.`);
             }
           });
+          if (shotName === "follow" && actors.length > shotFrame.maxActors) {
+            add(`${sp}/actors`, `a follow shot tracks a single walking actor: only ${shotFrame.maxActors} actor fits in the frame (got ${actors.length}). Remove the extra actors or use another shot.`);
+          }
+          if (shotName === "close") {
+            if (actors.length > shotFrame.maxActors) add(`${sp}/actors`, `a close shot is a tight close-up: at most ${shotFrame.maxActors} actors fit in the frame (got ${actors.length}).`);
+            actors.forEach((actor, j) => {
+              if (!isObj(actor) || typeof actor.id !== "string") return;
+              const c = castMap.get(actor.id);
+              const sc = c && isNum(c.scale) ? c.scale : 1;
+              if (sc > shotFrame.maxScale) add(`${sp}/actors/${j}`, `a close shot is zoomed in: actor "${actor.id}" has scale ${sc}, which would crop the head. Use a cast scale of at most ${shotFrame.maxScale} for close-up scenes.`);
+            });
+          }
         }
         const placedIds = () => [...sceneActors.keys()].map((s) => `"${s}"`).join(", ") || "(none)";
 
         // props
+        const placedProps = [];
         if ("props" in scene) {
           if (!Array.isArray(scene.props)) {
             add(`${sp}/props`, `must be an array of props (got ${typeName(scene.props)}).`);
@@ -565,16 +635,84 @@ export function validateStory(input) {
                 if (!isNum(s)) add(`${pp}/scale`, `must be a number (got ${typeName(s)}).`);
                 else if (s < LIMITS.propScaleMin || s > LIMITS.propScaleMax) add(`${pp}/scale`, `must be between ${LIMITS.propScaleMin} and ${LIMITS.propScaleMax} (got ${s}).`);
               }
-              if (prop.type !== "field" && isNum(prop.x) && isNum(prop.z)) {
-                for (const [aid, a] of sceneActors.entries()) {
-                  const d = Math.hypot(prop.x - a.x, prop.z - a.z);
-                  if (d < LIMITS.minPropActorGap) {
-                    add(pp, `prop "${prop.type}" is too close to actor "${aid}" (distance ${d.toFixed(2)}, minimum ${LIMITS.minPropActorGap}). Move the prop farther away so it does not overlap the character.`);
+              if (typeof prop.type === "string" && PROPS.includes(prop.type) && isNum(prop.x) && isNum(prop.z) && (!("scale" in prop) || isNum(prop.scale))) {
+                const psc = isNum(prop.scale) ? prop.scale : 1;
+                placedProps.push({ k, type: prop.type, x: prop.x, z: prop.z, scale: psc, ptr: pp });
+                if (prop.type !== "field") {
+                  for (const [aid, a] of sceneActors.entries()) {
+                    const d = Math.hypot(prop.x - a.x, prop.z - a.z);
+                    const need = r(actorFoot(aid) + propFoot(prop.type, psc) + SPACING_MARGIN);
+                    if (d < need - 1e-9) {
+                      add(pp, `prop "${prop.type}" is too close to actor "${aid}" (distance ${d.toFixed(2)}, minimum ${need}). Move the prop farther away so it does not overlap or block the character.`);
+                    }
+                  }
+                  for (const q of placedProps.slice(0, -1)) {
+                    if (q.type === "field") continue;
+                    const d = Math.hypot(prop.x - q.x, prop.z - q.z);
+                    const need = r(propFoot(prop.type, psc) + propFoot(q.type, q.scale) + PROP_PROP_MARGIN);
+                    if (d < need - 1e-9) {
+                      add(pp, `prop "${prop.type}" is too close to prop "${q.type}" at ${q.ptr} (distance ${d.toFixed(2)}, minimum ${need}). Move them farther apart so they do not overlap.`);
+                    }
                   }
                 }
               }
             });
           }
+        }
+
+        // walk paths and fall spots must also stay clear of props and of the other actors
+        if (Array.isArray(scene.actions)) {
+          scene.actions.forEach((action, k) => {
+            if (!isObj(action) || !isNum(action.x) || action.action !== "walk_to" || !sceneActors.has(action.actor)) return;
+            const a = sceneActors.get(action.actor);
+            const foot = actorFoot(action.actor);
+            for (const p of placedProps) {
+              if (p.type === "field") continue;
+              const need = r(foot + propFoot(p.type, p.scale) + SPACING_MARGIN);
+              const d = segDist(p.x, p.z, a.x, a.z, action.x, a.z);
+              if (d < need - 1e-9) {
+                add(`${sp}/actions/${k}/x`, `actor "${action.actor}" would walk too close to prop "${p.type}" at ${p.ptr} (closest distance ${d.toFixed(2)} along the walk, minimum ${need}). Choose a walk_to destination whose path stays clear of the prop, or move the prop.`);
+              }
+            }
+            for (const [bid, b] of sceneActors.entries()) {
+              if (bid === action.actor) continue;
+              const need = r(foot + actorFoot(bid) + ACTOR_GAP_MARGIN);
+              const d = segDist(b.x, b.z, a.x, a.z, action.x, a.z);
+              if (d < need - 1e-9) {
+                add(`${sp}/actions/${k}/x`, `actor "${action.actor}" would walk into actor "${bid}" (closest distance ${d.toFixed(2)} along the walk, minimum ${need}). Keep the walk_to destination farther from the other actor.`);
+              }
+            }
+          });
+          scene.actions.forEach((action, k) => {
+            if (!isObj(action) || action.action !== "fall" || !sceneActors.has(action.actor)) return;
+            const a = sceneActors.get(action.actor);
+            const at = isNum(action.at) ? action.at : 0;
+            let fx = a.x;
+            for (const w of scene.actions) {
+              if (!isObj(w) || w.action !== "walk_to" || w.actor !== action.actor || !isNum(w.x)) continue;
+              if ((isNum(w.at) ? w.at : 0) + (isNum(w.dur) ? w.dur : 0.35) <= at + 1e-6) fx = w.x;
+            }
+            const dir = action.dir === "left" ? -1 : 1;
+            const scale = actorFoot(action.actor) / ACTOR_FOOTPRINT;
+            const reachX = fx + dir * FALL_REACH_WORLD * scale;
+            const bodyR = FALL_BODY_RADIUS * scale;
+            for (const p of placedProps) {
+              if (p.type === "field") continue;
+              const need = r(bodyR + propFoot(p.type, p.scale));
+              const d = segDist(p.x, p.z, fx, a.z, reachX, a.z);
+              if (d < need - 1e-9) {
+                add(`${sp}/actions/${k}`, `actor "${action.actor}" would topple into prop "${p.type}" at ${p.ptr} (closest distance ${d.toFixed(2)} from the fallen body, minimum ${need}). Move the prop out of the fall path or make the actor fall the other way.`);
+              }
+            }
+            for (const [bid, b] of sceneActors.entries()) {
+              if (bid === action.actor) continue;
+              const need = r(bodyR + actorFoot(bid) + 0.1);
+              const d = segDist(b.x, b.z, fx, a.z, reachX, a.z);
+              if (d < need - 1e-9) {
+                add(`${sp}/actions/${k}`, `actor "${action.actor}" would topple into actor "${bid}" (closest distance ${d.toFixed(2)} from the fallen body, minimum ${need}). Make the actor fall the other way or move them apart.`);
+              }
+            }
+          });
         }
 
         // actions
@@ -657,17 +795,37 @@ export function validateStory(input) {
                 }
                 for (const k2 of ["x", "height", "dir", "to"]) if (k2 in action) add(`${xp}/${k2}`, `grow does not use ${k2}.`);
               }
+              if (act === "fall" && shotName === "close") {
+                add(xp, "fall cannot be shown in a close shot: the actor topples out of the tight frame. Use a wide, push_in, orbit or follow shot.");
+              }
             });
           }
         }
 
         // ----- framing rules (the 9:16 camera: actor + arm must stay inside the frame)
         if (isObj(scene) && Array.isArray(scene.actions) && scene.actions.length) {
-          const pushIn = scene.shot === "push_in";
+          // The pointing arm pose follows the actor's facing, so no walk_to or turn may start
+          // while one of that actor's points is still in progress (a point holds until at + dur).
+          const pointWindows = [];
+          scene.actions.forEach((a, j) => {
+            if (!isObj(a) || a.action !== "point" || typeof a.actor !== "string") return;
+            pointWindows.push({ j, actor: a.actor, at: isNum(a.at) ? a.at : 0, dur: isNum(a.dur) ? a.dur : 0.35 });
+          });
+          scene.actions.forEach((action, k) => {
+            if (!isObj(action) || (action.action !== "walk_to" && action.action !== "turn") || typeof action.actor !== "string") return;
+            const mAt = isNum(action.at) ? action.at : 0;
+            for (const pw of pointWindows) {
+              if (pw.actor !== action.actor) continue;
+              if (mAt < pw.at - 1e-6 || mAt >= pw.at + pw.dur - 1e-6) continue; // before the point is checked at the point
+              add(`${sp}/actions/${k}/at`, `actor "${action.actor}" starts ${action.action === "walk_to" ? "walking" : "turning"} at ${mAt} while a point (actions/${pw.j}) is still in progress (it ends at ${r(pw.at + pw.dur)}). Start the ${action.action} at or after the point ends.`);
+            }
+          });
           const actions = scene.actions.filter(isObj);
           actions.forEach((action, k) => {
-            if (action.action === "walk_to" && isNum(action.x) && pushIn && Math.abs(action.x) > LIMITS.pushInXAbs) {
-              add(`${sp}/actions/${k}/x`, `a push_in scene is zoomed in: the walk_to destination must be between -${LIMITS.pushInXAbs} and ${LIMITS.pushInXAbs} (got ${action.x}).`);
+            if (action.action === "walk_to" && isNum(action.x) && Math.abs(action.x) > shotFrame.actorXAbs) {
+              add(`${sp}/actions/${k}/x`, shotName === "push_in"
+                ? `a push_in scene is zoomed in: the walk_to destination must be between -${shotFrame.actorXAbs} and ${shotFrame.actorXAbs} (got ${action.x}).`
+                : `${shotLabel(shotName)} frames the stage tightly: the walk_to destination must be between -${shotFrame.actorXAbs} and ${shotFrame.actorXAbs} (got ${action.x}).`);
             }
             if (action.action !== "point" || typeof action.dir !== "string" || !POINT_DIRS.includes(action.dir)) return;
             const at = isNum(action.at) ? action.at : 0;
@@ -675,27 +833,47 @@ export function validateStory(input) {
             const mine = actions.filter((a) => a.actor === actorId);
             let px = null;
             let blocked = false;
+            let blockedTurn = false;
             for (const a of mine) {
               if (a === action) continue;
+              const aAt = isNum(a.at) ? a.at : 0, aDur = isNum(a.dur) ? a.dur : 0.35;
               if (a.action === "walk_to" && isNum(a.x)) {
-                const aAt = isNum(a.at) ? a.at : 0, aDur = isNum(a.dur) ? a.dur : 0.35;
                 if (aAt + aDur <= at + 1e-6) px = a.x;
                 else if (aAt < at) blocked = true;
+              } else if (a.action === "turn" && aAt + aDur > at + 1e-6 && aAt < at) {
+                blockedTurn = true;
               }
             }
             if (blocked) {
               add(`${sp}/actions/${k}/at`, `actor "${actorId}" starts pointing while a walk_to is still in progress. End the walk (at + dur) at or before the point's "at".`);
               return;
             }
+            if (blockedTurn) {
+              add(`${sp}/actions/${k}/at`, `actor "${actorId}" starts pointing while a turn is still in progress. End the turn (at + dur) at or before the point's "at".`);
+              return;
+            }
             if (px === null) {
               const a0 = Array.isArray(scene.actors) ? scene.actors.find((x) => isObj(x) && x.id === actorId) : null;
               px = a0 && isNum(a0.x) ? a0.x : null;
             }
-            if (px === null) return;
             const side = action.dir === "left" || action.dir === "right";
-            const limit = pushIn ? (side ? LIMITS.pointSidePushInXAbs : LIMITS.pointUpPushInXAbs) : (side ? LIMITS.pointSideXAbs : LIMITS.pointUpXAbs);
-            if (Math.abs(px) > limit + 1e-9) {
-              add(`${sp}/actions/${k}`, `actor "${actorId}" at x=${px} cannot point ${action.dir} (${pushIn ? "push_in" : "wide"} shot): the arm would leave the 9:16 frame. Keep the actor within x=-${limit} to ${limit} (or walk it closer first).`);
+            const c = castMap.get(actorId);
+            const sc = c && isNum(c.scale) ? c.scale : 1;
+            const reach = (side ? POINT_REACH.side : POINT_REACH.up) * sc;
+            const frameLimit = shotFrame.halfWidth * 0.94;
+            if (shotFrame.tracksActor) {
+              // the follow camera is centred on the first actor, so the arm reach alone decides
+              if (activeFirstActor(scene) === actorId && reach > frameLimit) {
+                add(`${sp}/actions/${k}`, `actor "${actorId}" cannot point ${action.dir} in a follow shot at scale ${sc}: the arm would leave the 9:16 frame. Lower the cast scale.`);
+              }
+              return;
+            }
+            const limit = frameLimit - reach;
+            if (px === null) return;
+            if (limit < 0) {
+              add(`${sp}/actions/${k}`, `actor "${actorId}" cannot point ${action.dir} in ${shotLabel(shotName)} at scale ${sc}: the arm would leave the 9:16 frame. Lower the cast scale or use another shot.`);
+            } else if (Math.abs(px) > limit + 1e-9) {
+              add(`${sp}/actions/${k}`, `actor "${actorId}" at x=${px} cannot point ${action.dir} (${shotName} shot): the arm would leave the 9:16 frame. Keep the actor within x=-${r(limit)} to ${r(limit)} (or walk it closer first).`);
             }
           });
         }
@@ -713,10 +891,11 @@ export function validateStory(input) {
         if (totalSpokenWords < LIMITS.riddleSpokenWordsMin || totalSpokenWords > LIMITS.riddleSpokenWordsMax) {
           add("/scenes", `a riddle needs ${LIMITS.riddleSpokenWordsMin}-${LIMITS.riddleSpokenWordsMax} spoken words in total so it lasts about 20-35 seconds (got ${totalSpokenWords}).`);
         }
-        // answer secrecy before the reveal
+        // answer secrecy before the reveal (match the core word too: "a shadow" -> "shadow")
         if (ctx.answer) {
+          const secret = ctx.answerCore || ctx.answer;
           const checkSecret = (str, ptr) => {
-            if (String(str).toLowerCase().includes(ctx.answer)) {
+            if (String(str).toLowerCase().includes(secret)) {
               add(ptr, `reveals the answer "${input.answer}" before the reveal. Do not speak or show the answer word before the last scene.`);
             }
           };
@@ -724,6 +903,11 @@ export function validateStory(input) {
           for (const st of sceneTexts) {
             if (st.index >= revealSceneIndex && revealSceneIndex >= 0) continue;
             for (const it of st.texts) checkSecret(it.text, it.ptr);
+          }
+          // the reveal banner has to actually name the answer
+          const rvScene = revealSceneIndex >= 0 ? scenes[revealSceneIndex] : null;
+          if (isObj(rvScene) && typeof rvScene.reveal === "string" && !rvScene.reveal.trim().toLowerCase().includes(secret)) {
+            add(`/scenes/${revealSceneIndex}/reveal`, `the reveal banner must contain the answer word "${secret}" (case-insensitive), e.g. "${String(input.answer).toUpperCase()}".`);
           }
         }
       } else if (ctx.format === "fable") {

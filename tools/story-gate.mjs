@@ -339,6 +339,10 @@ print(json.dumps(rows))
         else if (a.action === "jump") add(`s${i}-a${k}-jump-apex`, sc.start + (at + ad * 0.5) * d, `scene ${i}: jump apex (${a.actor})`);
         else if (a.action === "point") add(`s${i}-a${k}-point-mid`, sc.start + (at + ad * 0.6) * d, `scene ${i}: pointing ${a.dir || "right"} (${a.actor})`);
         else if (a.action === "appear") add(`s${i}-a${k}-appear-mid`, sc.start + (at + ad * 0.5) * d, `scene ${i}: appearing (${a.actor})`);
+        else if (a.action === "turn") add(`s${i}-a${k}-turn-mid`, sc.start + (at + ad * 0.5) * d, `scene ${i}: mid turn to ${a.to || "right"} (${a.actor})`);
+        else if (a.action === "fall") add(`s${i}-a${k}-fall-mid`, sc.start + (at + ad * 0.72) * d, `scene ${i}: falling ${a.dir || "right"} (${a.actor})`);
+        else if (a.action === "vanish") add(`s${i}-a${k}-vanish-mid`, sc.start + (at + ad * 0.5) * d, `scene ${i}: vanishing (${a.actor})`);
+        else if (a.action === "grow") add(`s${i}-a${k}-grow-peak`, sc.start + (at + ad * 0.85) * d, `scene ${i}: grown to ${a.scale ?? 1.5}x (${a.actor})`);
       });
     });
     for (const pz of pauseScenes) {
@@ -464,7 +468,8 @@ print(json.dumps({"meanAbsDiff": round(float(d.mean()), 4), "changedPixelFractio
     if (story.format === "riddle") {
       if (typeof story.answer !== "string" || !story.answer.trim()) fail("answer: riddle has no answer field");
       else {
-        const ans = story.answer.trim().toLowerCase();
+        const ansRaw = story.answer.trim().toLowerCase();
+        const ans = ansRaw.replace(/^(a|an|the)\s+/, "") || ansRaw; // core word: "a shadow" -> "shadow"
         const revealStart = revealIdx >= 0 ? timings.scenes[revealIdx].start : timings.duration;
         for (const q of cues) {
           if (q.start >= revealStart - 1e-6) continue;

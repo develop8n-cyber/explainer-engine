@@ -1,20 +1,39 @@
 name: story3d
 
-# Stage B: JSON-driven, voice-first toy-3D story / riddle (9:16, 1080x1920, 30 fps, English).
+# Stage C: JSON-driven, voice-first toy-3D story / riddle (9:16, 1080x1920, 30 fps, English).
 # Everything renders here on GitHub Actions; nothing is rendered locally.
 #
-#   validator tests -> validate story JSON -> edge-tts per spoken scene (voice + rate)
-#   -> voice-first timings (silent pause scene = real silence) -> silent 3D render
-#   (page errors + WebGL context loss captured) -> voice-only master (-14 LUFS)
-#   -> mux final.mp4 -> post-render gate (ffprobe, volume, black, freeze, pause silence,
-#   8 frames, stills, caption sync, answer secrecy, page health, timing + peak RSS)
-#   -> optional quality=low comparison render of the same story -> release asset -> artifact
+#   validator tests + mock-LLM writer test -> resolve inputs (story_file or topic -> LLM writer)
+#   -> validate story JSON -> edge-tts per spoken scene (voice + rate) -> voice-first timings
+#   (silent pause scene = real silence) -> silent 3D render (page errors + WebGL context loss
+#   captured) -> voice-only master (-14 LUFS) -> mux final.mp4 -> post-render gate (ffprobe,
+#   volume, black, freeze, pause silence, 8 frames, stills, caption sync, answer secrecy,
+#   page health, timing + peak RSS) -> optional quality=low comparison render of the same story
+#   -> release asset -> artifact.
 
 on:
   workflow_dispatch:
     inputs:
+      topic:
+        description: "Optional: topic for the LLM writer (e.g. 'a riddle whose answer is the moon'). When set, a new story JSON is generated and built instead of story_file."
+        required: false
+        default: ""
+        type: string
+      format:
+        description: "Story format used by the LLM writer (ignored when topic is empty)"
+        required: false
+        default: "riddle"
+        type: choice
+        options:
+          - riddle
+          - fable
+      voice:
+        description: "Optional default voice override for the written story (empty = riddle en-GB-RyanNeural, fable en-US-GuyNeural)"
+        required: false
+        default: ""
+        type: string
       story_file:
-        description: "Story JSON to build (e.g. examples/riddle-night-watcher.json)"
+        description: "Story JSON to build when topic is empty (e.g. examples/riddle-night-watcher.json, examples/fable-snow-key.json)"
         required: false
         default: "examples/riddle-night-watcher.json"
         type: string
@@ -32,12 +51,12 @@ permissions:
   contents: write
 
 concurrency:
-  group: story3d-${{ github.ref }}-${{ inputs.story_file }}
+  group: story3d-${{ github.ref }}-${{ inputs.format }}-${{ inputs.story_file }}-${{ inputs.topic }}
   cancel-in-progress: false
 
 jobs:
   story:
-    name: story3d (${{ inputs.story_file }})
+    name: story3d (${{ inputs.topic || inputs.story_file }})
     runs-on: ubuntu-latest
     timeout-minutes: 330
     env:
@@ -73,26 +92,57 @@ jobs:
           python3 -m pip install --disable-pip-version-check edge-tts numpy scipy pillow
           python3 -c "import edge_tts, numpy, scipy, PIL; print('python deps ok')"
 
-      - name: Validator tests (good example + 3 broken story JSON files)
+      - name: Validator tests (both examples + 3 broken story JSON files + Stage C vocabulary)
         run: node tools/story-validator-tests.mjs
+
+      - name: Mock-LLM writer test (retry loop, validator error feedback, both formats)
+        run: node tests/mock-llm-story.mjs
 
       - name: Resolve inputs
         env:
           STORY_INPUT: ${{ inputs.story_file }}
           QUALITY_INPUT: ${{ inputs.quality }}
+          TOPIC_INPUT: ${{ inputs.topic }}
+          FORMAT_INPUT: ${{ inputs.format }}
         run: |
-          STORY="$(printf '%s' "$STORY_INPUT" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
-          if [ -z "$STORY" ]; then STORY="examples/riddle-night-watcher.json"; fi
-          if [ ! -f "$STORY" ]; then echo "::error::story file not found: $STORY"; exit 1; fi
-          NAME="$(basename "$STORY" .json | sed 's/[^a-zA-Z0-9_-]/-/g')"
+          TOPIC="$(printf '%s' "$TOPIC_INPUT" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+          FORMAT="$(printf '%s' "$FORMAT_INPUT" | tr '[:upper:]' '[:lower:]')"
+          case "$FORMAT" in fable|riddle) ;; *) FORMAT="riddle" ;; esac
           QUALITY="$(printf '%s' "$QUALITY_INPUT" | tr '[:upper:]' '[:lower:]')"
           case "$QUALITY" in high|low|both) ;; *) QUALITY="high" ;; esac
+          if [ -n "$TOPIC" ]; then
+            STORY="out/generated/story.json"
+            SLUG="$(printf '%s' "$TOPIC" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9]\+/-/g; s/^-//; s/-$//' | cut -c1-24 | sed 's/-$//')"
+            NAME="generated-${FORMAT}-${SLUG}"
+          else
+            STORY="$(printf '%s' "$STORY_INPUT" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+            if [ -z "$STORY" ]; then STORY="examples/riddle-night-watcher.json"; fi
+            if [ ! -f "$STORY" ]; then echo "::error::story file not found: $STORY"; exit 1; fi
+            NAME="$(basename "$STORY" .json | sed 's/[^a-zA-Z0-9_-]/-/g')"
+          fi
+          echo "TOPIC=$TOPIC" >> "$GITHUB_ENV"
+          echo "FORMAT=$FORMAT" >> "$GITHUB_ENV"
           echo "STORY_FILE=$STORY" >> "$GITHUB_ENV"
           echo "NAME=$NAME" >> "$GITHUB_ENV"
           echo "QUALITY=$QUALITY" >> "$GITHUB_ENV"
           echo "OUT_DIR=out/$NAME" >> "$GITHUB_ENV"
           echo "OUT_DIR_LOW=out/$NAME-low" >> "$GITHUB_ENV"
-          echo "story=$STORY name=$NAME out=out/$NAME quality=$QUALITY"
+          echo "topic=$TOPIC format=$FORMAT story=$STORY name=$NAME out=out/$NAME quality=$QUALITY"
+
+      - name: Write story with LLM (topic -> validated story JSON, up to 4 attempts)
+        id: write
+        if: env.TOPIC != ''
+        env:
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          LLM_MODEL: ${{ secrets.LLM_MODEL }}
+          LLM_BASE_URL: ${{ secrets.LLM_BASE_URL }}
+          VOICE_INPUT: ${{ inputs.voice }}
+        run: |
+          mkdir -p out/generated "$OUT_DIR"
+          VOICE="$(printf '%s' "$VOICE_INPUT" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+          TOPIC="$TOPIC" FORMAT="$FORMAT" VOICE="$VOICE" node tools/write-story.mjs --out out/generated/story.json
+          cp out/generated/story.json "$OUT_DIR/story.json"
+          cp out/generated/story.json.report.json "$OUT_DIR/story.json.report.json"
 
       - name: Set CHROME_PATH and record environment
         run: |
@@ -103,6 +153,8 @@ jobs:
           mkdir -p "$OUT_DIR/logs"
           {
             echo "story_file=$STORY_FILE"
+            echo "topic=$TOPIC"
+            echo "format=$FORMAT"
             echo "name=$NAME"
             echo "quality=$QUALITY"
             echo "chrome_path=$CHROME"
@@ -169,7 +221,7 @@ jobs:
           gh release create "$TAG" "$ASSET" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$TITLE" --notes "$TITLE"
           gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json url,assets
 
-      - name: Upload artifact (MP4, SRT, timings, QC reports, stills, 8 frames, logs)
+      - name: Upload artifact (MP4, SRT, timings, QC reports, stills, 8 frames, generated story, logs)
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -177,6 +229,7 @@ jobs:
           path: |
             out/${{ env.NAME }}/
             out/${{ env.NAME }}-low/
+            out/generated/
             !out/${{ env.NAME }}/*.wav
             !out/${{ env.NAME }}/master.wav
             !out/${{ env.NAME }}/voice.wav
@@ -191,7 +244,10 @@ jobs:
       - name: Verdict
         if: always()
         run: |
-          echo "validate=${{ steps.validate.outcome }} build_high=${{ steps.build_high.outcome }} gate_high=${{ steps.gate_high.outcome }} build_low=${{ steps.build_low.outcome }} gate_low=${{ steps.gate_low.outcome }} compare=${{ steps.compare.outcome }} release=${{ steps.release.outcome }}"
+          echo "write=${{ steps.write.outcome }} validate=${{ steps.validate.outcome }} build_high=${{ steps.build_high.outcome }} gate_high=${{ steps.gate_high.outcome }} build_low=${{ steps.build_low.outcome }} gate_low=${{ steps.gate_low.outcome }} compare=${{ steps.compare.outcome }} release=${{ steps.release.outcome }}"
+          if [ "${{ steps.write.outcome }}" = "failure" ] || [ "${{ steps.write.outcome }}" = "cancelled" ]; then
+            echo "::error::story3d FAILED: LLM writer"; exit 1
+          fi
           if [ "${{ steps.validate.outcome }}" != "success" ]; then
             echo "::error::story3d FAILED: validation"; exit 1
           fi
